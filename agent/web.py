@@ -10,7 +10,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from agent.config import load_config
 from agent.conversations import install_conversations
@@ -104,6 +104,15 @@ def make_handler(app):
                 return self.reply(200, conversations.workspaces.list())
             if path == '/api/workflows':
                 return self.reply(200, conversations.workflows.catalog())
+            resource = re.fullmatch(r'/api/resources/([a-z][a-z0-9-]*)', path)
+            if resource:
+                parameters = {key: values[-1] for key, values in parse_qs(urlparse(self.path).query).items()}
+                session = conversations.session(parameters['session_id']) if parameters.get('session_id') else None
+                try:
+                    found = conversations.workflows.resource(resource.group(1), parameters, session)
+                    return self.reply(200, found) if found is not None else self.reply(404, {'error': '资源不存在'})
+                except (ValueError, FileNotFoundError, KeyError) as error:
+                    return self.reply(400, {'error': str(error)})
             artifact = re.fullmatch(r'/api/workflows/([^/]+)/([a-z][a-z0-9-]*)/([0-9a-f]{32})(?:/([a-z_]+))?', path)
             if artifact:
                 session = conversations.session(artifact.group(1))

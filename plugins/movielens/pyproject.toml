@@ -8,6 +8,7 @@ dependencies = [
     "joblib>=1.4.0",
     "numpy>=2.0.0",
     "scikit-learn>=1.6.0",
+    "scipy>=1.14.0",
 ]
 
 [project.entry-points."freud.plugins"]
@@ -15,6 +16,7 @@ movielens = "movielens_plugin:install_movie_lens"
 
 [project.scripts]
 freud-analysis-train = "movielens_plugin.analysis.training:main"
+freud-graph-build = "movielens_plugin.graph.store:main"
 
 [build-system]
 requires = ["setuptools>=68.0"]

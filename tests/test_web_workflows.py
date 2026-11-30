@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from threading import Event
@@ -44,11 +45,14 @@ class WorkflowTests(unittest.TestCase):
         with patch.dict('os.environ', {}, clear=True), patch('movielens_plugin.governance.service.shutil.which', return_value='/opt/hadoop/bin/hadoop'), patch('movielens_plugin.governance.service.subprocess.run') as run:
             run.return_value = Mock(returncode=0, stdout='file:///\n')
             root = default_governance_root('hadoop')
-            self.assertTrue(root.startswith(tempfile.gettempdir() + '/'))
+            self.assertTrue(Path(root).is_relative_to(Path(tempfile.gettempdir())))
             self.assertNotEqual(root, '/freud/governance')
-            self.assertEqual(run.call_args.args[0], ['/opt/hadoop/bin/hdfs', 'getconf', '-confKey', 'fs.defaultFS'])
-            run.return_value = Mock(returncode=0, stdout='hdfs://localhost:9000\n')
-            self.assertEqual(default_governance_root('hadoop'), '/freud/governance')
+            if os.name == 'nt':
+                run.assert_not_called()
+            else:
+                self.assertEqual(run.call_args.args[0], [str(Path('/opt/hadoop/bin/hdfs')), 'getconf', '-confKey', 'fs.defaultFS'])
+                run.return_value = Mock(returncode=0, stdout='hdfs://localhost:9000\n')
+                self.assertEqual(default_governance_root('hadoop'), '/freud/governance')
         with patch.dict('os.environ', {'GOVERNANCE_HDFS_ROOT': '/custom/root'}), patch('movielens_plugin.governance.service.subprocess.run') as run:
             self.assertEqual(default_governance_root('hadoop'), '/custom/root')
             run.assert_not_called()

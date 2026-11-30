@@ -7,7 +7,6 @@
 - /resume 列出历史会话，选中后恢复其记忆与对话上下文。
 """
 
-import fcntl
 import json
 import os
 import shutil
@@ -18,6 +17,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
 from agent.types import (
     Message, SystemMessage, UserMessage, AssistantMessage, ToolMessage, MemoryEntry,
 )
@@ -27,12 +31,31 @@ LEGACY_MEMORY = Path.home() / '.agent-harness' / 'memory.json'
 DEFAULT_TITLE = '(未命名会话)'
 
 
+def _lock_fd(fd, *, nonblocking=False, shared=False):
+    if os.name != 'nt':
+        flags = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(fd, flags | (fcntl.LOCK_NB if nonblocking else 0))
+        return
+    while True:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as error:
+            if nonblocking:
+                raise BlockingIOError('文件正被另一个进程使用') from error
+            if error.errno not in (13, 11, 36):
+                raise
+            time.sleep(.02)
+
+
 @contextmanager
 def _write_lock(directory):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    fd = (os.open(directory / '.write-lock', os.O_CREAT | os.O_RDWR, 0o600) if os.name == 'nt'
+          else os.open(directory, os.O_RDONLY | os.O_DIRECTORY))
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _lock_fd(fd)
         yield
     finally:
         os.close(fd)
@@ -234,10 +257,10 @@ class Session:
         lock = _turn_lock_path(self.path.parent, self.data['id'])
         lock.parent.mkdir(mode=0o700, exist_ok=True)
         # 会话 JSON 会原子替换。锁文件单独存放，不删除，以免并发打开不同的 inode。
-        fd = os.open(lock, os.O_CREAT | os.O_RDONLY, 0o600)
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _lock_fd(fd, nonblocking=True)
             except BlockingIOError as exc:
                 raise SessionConflict('该会话正在运行，请等待本轮结束。') from exc
             try:
@@ -294,11 +317,11 @@ class SessionStore:
         if not _valid_session_id(session_id):
             return False
         try:
-            fd = os.open(_turn_lock_path(self.dir, session_id), os.O_RDONLY)
+            fd = os.open(_turn_lock_path(self.dir, session_id), os.O_RDWR)
         except FileNotFoundError:
             return False
         try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            _lock_fd(fd, nonblocking=True, shared=True)
             return False
         except BlockingIOError:
             return True

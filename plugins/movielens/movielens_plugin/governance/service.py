@@ -1,6 +1,7 @@
 """治理任务服务，供 Freud 数据任务插件调用。"""
 
 import json
+import getpass
 import os
 import re
 import shutil
@@ -97,13 +98,19 @@ def default_governance_root(hadoop):
     explicit = os.environ.get('GOVERNANCE_HDFS_ROOT')
     if explicit:
         return explicit
+    if os.name == 'nt':
+        raw_user = os.environ.get('USERNAME') or os.environ.get('USER') or 'local'
+        user = re.sub(r'[^a-zA-Z0-9_-]', '_', raw_user)
+        return str(Path(tempfile.gettempdir()) / f'freud-hadoop-{user}' / 'governance')
     hadoop_path = shutil.which(hadoop)
     hdfs = str(Path(hadoop_path).with_name('hdfs')) if hadoop_path else 'hdfs'
     try:
         result = subprocess.run([hdfs, 'getconf', '-confKey', 'fs.defaultFS'],
                                 capture_output=True, text=True, timeout=10)
-        if result.returncode == 0 and result.stdout.strip().startswith('file:'):
-            return str(Path(tempfile.gettempdir()) / f'freud-hadoop-{os.getuid()}' / 'governance')
+        default_fs = str(getattr(result, 'stdout', '') or '').strip().lower()
+        if result.returncode == 0 and default_fs.startswith('file:'):
+            user = os.getuid() if hasattr(os, 'getuid') else re.sub(r'[^a-zA-Z0-9_-]', '_', getpass.getuser())
+            return str(Path(tempfile.gettempdir()) / f'freud-hadoop-{user}' / 'governance')
     except (OSError, subprocess.TimeoutExpired):
         pass
     return '/freud/governance'

@@ -1,5 +1,36 @@
 * { box-sizing: border-box; }
 body { margin: 0; overflow: hidden; }
+.data-toggle { margin-left: auto; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 6px; padding: 6px 10px; }
+.data-panel { flex: 0 0 310px; min-width: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--bg); overflow: auto; }
+.data-panel[hidden] { display: none; }
+.data-panel-heading { display: flex; gap: 8px; align-items: center; padding: 16px; border-bottom: 1px solid var(--line); }
+.data-panel-heading strong { flex: 1; }
+.data-panel button, .graph-browser button, .graph-browser select, .graph-browser input { color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
+.data-tabs { display: flex; gap: 8px; padding: 12px; }
+.data-tabs .active, .data-file-list .active { background: var(--subtle); color: var(--accent); }
+.data-file-list { padding: 10px 14px 20px; border-bottom: 1px solid var(--line); }
+.data-file-list > small { display: block; margin-bottom: 15px; color: var(--muted); }
+.data-file-list button { display: flex; align-items: center; justify-content: space-between; width: 100%; border: 0; text-align: left; padding: 11px 5px; }
+.data-file-list small { color: var(--muted); }
+.file-preview, .graph-status { padding: 16px; min-height: 0; }
+.file-preview h3, .graph-status h3 { font-size: 14px; }
+.file-preview p, .graph-status p { color: var(--muted); font-size: 12px; line-height: 1.8; }
+.file-preview pre { font-size: 11px; line-height: 1.6; white-space: pre; overflow: auto; max-height: 50vh; background: var(--subtle); padding: 10px; }
+.preview-actions { display: flex; justify-content: space-between; }
+.graph-valid { display: inline-block; color: #13886f; background: #159b8215; padding: 7px 10px; border-radius: 6px; }
+.graph-status dl { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.graph-status dt { color: var(--muted); margin-top: 10px; }.graph-status dd { margin-left: 0; }
+.graph-open { width: 100%; margin: 12px 0; }
+.welcome p { color: var(--muted); font-size: 13px; }.welcome-tasks { display: grid; gap: 8px; margin: 24px auto; max-width: 650px; text-align: left; }
+.welcome-tasks button { display: flex; gap: 14px; align-items: center; text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 12px 14px; }.welcome-tasks strong { flex: 0 0 105px; color: var(--accent); font-size: 13px; }.welcome-tasks span { font-size: 12px; color: var(--muted); }
+.graph-browser { position: fixed; inset: 0; z-index: 100; background: var(--bg); color: var(--ink); overflow: auto; padding: 22px; }
+.graph-browser > header { display: flex; justify-content: space-between; align-items: center; gap: 15px; }.graph-browser h2 { margin: 0 0 7px; font-size: 20px; }.graph-browser small { color: var(--muted); }
+.graph-search { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 20px 0; }.graph-search span { font-size: 12px; color: var(--muted); }
+.graph-browser-body { display: grid; grid-template-columns: minmax(0, 1fr) 310px; border: 1px solid var(--line); border-radius: 10px; min-height: 60vh; }.graph-canvas { overflow: auto; max-height: 75vh; }.graph-canvas svg { width: 100%; min-width: 700px; }.graph-canvas g, .graph-canvas line { cursor: pointer; }.graph-canvas line:hover { stroke: #e15e46; stroke-width: 3; }
+.node-details { padding: 18px; border-left: 1px solid var(--line); overflow: auto; }.node-details p { color: var(--muted); font-size: 12px; line-height: 1.8; }.node-details pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; background: var(--subtle); padding: 12px; }
+.community-preview { display: inline-block; vertical-align: top; width: min(48%, 550px); padding: 15px; }.community-preview svg { width: 100%; }.community-preview g { cursor: pointer; }
+@media (max-width: 1150px) { .data-panel { flex-basis: 270px; }.sidebar { flex-basis: 205px; } }
+@media (max-width: 850px) { .data-panel { position: fixed; inset: 56px 0 0 auto; width: min(340px, 95vw); z-index: 30; box-shadow: -8px 0 30px #0002; }.graph-browser-body { grid-template-columns: 1fr; }.node-details { border-left: 0; border-top: 1px solid var(--line); }.community-preview { width: 100%; }.welcome-tasks button { display: block; }.welcome-tasks span { display: block; margin-top: 5px; } }
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .5; }

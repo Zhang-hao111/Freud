@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "rspack serve -c rspack.config.ts",
-    "build": "NODE_ENV=production rspack build -c rspack.config.ts",
+    "build": "rspack build --env production -c rspack.config.ts",
     "type": "tsc -p tsconfig.json"
   },
   "dependencies": {

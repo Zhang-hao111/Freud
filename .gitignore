@@ -13,6 +13,8 @@ dist/
 build/
 governance-runs/
 analysis-runs/
+graph-runs/
+ml-1m.zip
 ml-1m/
 
 # 项目说明

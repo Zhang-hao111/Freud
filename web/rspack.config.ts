@@ -4,7 +4,7 @@ import { defineConfig } from '@rspack/cli'
 import { rspack } from '@rspack/core'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
-const production = process.env.NODE_ENV === 'production'
+const production = process.env.NODE_ENV === 'production' || process.argv.includes('production')
 const devHost = '127.0.0.1'
 const devPort = 8090
 const devAuthority = `${devHost}:${devPort}`

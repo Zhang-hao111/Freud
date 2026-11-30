@@ -47,11 +47,12 @@ class Workflows:
         self.plugins = {}
         self._artifacts = {}
         self._commands = {}
+        self._resources = {}
 
     @contextmanager
     def registration(self):
         """初始化插件失败时撤销该次工作流注册。"""
-        registries = (self.plugins, self._artifacts, self._commands)
+        registries = (self.plugins, self._artifacts, self._commands, self._resources)
         snapshots = [registry.copy() for registry in registries]
         try:
             yield
@@ -114,6 +115,15 @@ class Workflows:
     def artifact(self, session, name, task_id, algorithm=None):
         reader = self._artifacts.get(name)
         return reader(session, task_id, algorithm) if reader else None
+
+    def register_resource(self, name, reader):
+        if name in self._resources:
+            raise ValueError(f'资源已注册：{name}')
+        self._resources[name] = reader
+
+    def resource(self, name, parameters, session=None):
+        reader = self._resources.get(name)
+        return reader(parameters, session) if reader else None
 
     def run(self, session, text, request, emit: Emit, *, checkpoint=None):
         messages = session.messages
