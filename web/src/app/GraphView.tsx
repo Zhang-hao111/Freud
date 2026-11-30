@@ -12,7 +12,7 @@ export type GraphData = {
 const colors: Record<string, string> = { user: '#6366f1', movie: '#159b82', genre: '#d59b30' }
 const label = (node: GraphNode) => String(node.properties.title || node.properties.name || `用户 ${node.properties.user_id}`)
 
-export function GraphView({ initial, sessionId, onClose }: { initial: GraphData; sessionId: string; onClose: () => void }) {
+export function GraphView({ initial, sessionId, onClose }: { initial: GraphData; sessionId?: string; onClose: () => void }) {
   const [data, setData] = useState(initial)
   const [selected, setSelected] = useState<GraphNode | Relation | null>(null)
   const [kind, setKind] = useState('user')
@@ -22,7 +22,7 @@ export function GraphView({ initial, sessionId, onClose }: { initial: GraphData;
   async function locate(node?: string) {
     const current = ++sequence.current
     try {
-      const value = await resource('graph', { session_id: sessionId, ...(node ? { node } : {}) })
+      const value = await resource('graph', { ...(sessionId ? { session_id: sessionId } : {}), ...(node ? { node } : {}) })
       if (current === sequence.current) { setData(value); setError(''); setSelected(value.nodes?.find((item: GraphNode) => item.id === node) || null) }
     } catch (failure) { if (current === sequence.current) setError(String(failure)) }
   }

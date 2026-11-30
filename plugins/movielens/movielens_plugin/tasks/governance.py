@@ -39,7 +39,7 @@ class GovernanceTasks:
         return WorkflowReply(explain(job['report'], text), evidence)
 
     def install_governance(self, workflows):
-        workflows.register('governance', WorkflowTask(
+        self.register_task(workflows, 'governance', WorkflowTask(
             '清洗与质量评估', '迭代一 · Hadoop 数据治理', '描述清洗和质量评估需求。',
             self.governance, self.followup_governance, '迭代一结果',
             artifacts=(('governance-report', self.governance_report),),

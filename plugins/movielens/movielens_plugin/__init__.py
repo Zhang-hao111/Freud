@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from dataclasses import replace
 
 from movielens_plugin.tasks.analysis import AnalysisTasks
 from movielens_plugin.tasks.governance import GovernanceTasks
@@ -10,6 +11,7 @@ from movielens_plugin.tasks.graph import GraphTasks
 from movielens_plugin.resources import resource_reader
 from movielens_plugin.task_llm import TaskLLM
 from movielens_plugin.governance.service import GovernanceService
+from movielens_plugin.prepared import PreparedArtifacts
 
 
 class MovieLens(GovernanceTasks, TrainingTasks, AnalysisTasks, GraphTasks):
@@ -25,6 +27,18 @@ class MovieLens(GovernanceTasks, TrainingTasks, AnalysisTasks, GraphTasks):
             self.source, self.governance_output, hadoop,
             os.environ.get('HADOOP_STREAMING_JAR'), os.environ.get('HADOOP_PYTHON', 'python3'),
         )
+        self.prepared = PreparedArtifacts(self, root)
+
+    def register_task(self, workflows, name, task):
+        def run(session, state, text, request, emit):
+            self.prepared.seed(state)
+            if self.result_llm and name not in ('recommendation', 'community', 'links'):
+                emit({'type': 'progress', 'content': 'LLM 理解需求并规划本地任务'})
+                text, request, summary = self.result_llm.workflow_plan(name, text, request)
+                emit({'type': 'progress', 'content': 'LLM 计划：' + summary})
+            return task.run(session, state, text, request, emit)
+        workflows.register(name, replace(task, run=run,
+                           defaults=lambda session: self.prepared.defaults(name, session)))
 
 
 def install_movie_lens(runtime, source=None, governance_output=None, analysis_output=None):

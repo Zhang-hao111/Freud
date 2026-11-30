@@ -40,6 +40,7 @@ class WorkflowTask:
     commands: tuple[str, ...] = ()
     artifacts: tuple[tuple[str, Callable], ...] = ()
     result_llm: object | None = None
+    defaults: Callable | None = None
 
 
 class Workflows:
@@ -76,11 +77,12 @@ class Workflows:
         self._commands.update({command: name for command in task.commands})
         self._artifacts.update(task.artifacts)
 
-    def catalog(self):
+    def catalog(self, session=None):
         return [{
             'id': name, 'label': task.label, 'description': task.description,
             'hint': task.hint, 'result_label': task.result_label,
             'fields': [asdict(field) for field in task.fields], 'advanced': task.advanced,
+            'defaults': task.defaults(session) if task.defaults else {},
         } for name, task in self.plugins.items()]
 
     def supports_followup(self, name):

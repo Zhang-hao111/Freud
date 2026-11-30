@@ -145,6 +145,9 @@ class GovernanceService:
 
         progress(phase)
         try:
+            if os.name == 'nt' and not shutil.which(self.settings['hadoop']):
+                report = self.run_wsl(task_id, source_version, progress)
+                return {'task_id': task_id, 'status': 'completed', 'report': report}
             root = default_governance_root(self.settings["hadoop"])
             pipeline = HadoopPipeline(self.source_dir, self.output_dir, hdfs_root=root, **self.settings)
             tool = HadoopGovernanceTool(pipeline, progress, task_id)
@@ -163,6 +166,39 @@ class GovernanceService:
                 failure_path.write_text(json.dumps({"task_id": task_id, "phase": failed_phase,
                                                     "error": str(error)}, ensure_ascii=False), encoding="utf-8")
             raise ValueError(f"{failed_phase}：{error}") from error
+
+    def run_wsl(self, task_id, source_version, progress):
+        runtime = Path(__file__).resolve().parents[4] / '.runtime' / 'hadoop'
+        if not (runtime / 'hadoop').is_file():
+            raise ValueError('请先运行 python tools/setup_hadoop.py 准备 Hadoop 运行环境')
+
+        def linux_path(path):
+            path = Path(path).resolve()
+            if not path.drive or path.drive.startswith('\\\\'):
+                raise ValueError('WSL 数据目录需要位于本地磁盘')
+            return '/mnt/' + path.drive[0].lower() + '/' + path.as_posix()[3:]
+
+        command = ['wsl.exe', '-d', os.environ.get('FREUD_WSL_DISTRO', 'Ubuntu-24.04'),
+                   '--', 'python3', linux_path(Path(__file__).with_name('wsl_runner.py')),
+                   '--source', linux_path(self.source_dir), '--output', linux_path(self.output_dir),
+                   '--runtime', linux_path(runtime), '--task-id', task_id]
+        if source_version:
+            command.extend(['--source-version', source_version])
+        log_path = runtime.parent / f'hadoop-{task_id}.log'
+        report = None
+        with log_path.open('w', encoding='utf-8') as log:
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, text=True, encoding='utf-8') as process:
+                for line in process.stdout:
+                    event = json.loads(line)
+                    if 'progress' in event:
+                        progress(event['progress'])
+                    if 'report' in event:
+                        report = event['report']
+                returncode = process.wait()
+        if returncode or report is None:
+            detail = log_path.read_text(encoding='utf-8', errors='replace')[-3000:]
+            raise ValueError('WSL Hadoop 执行失败：' + detail)
+        return report
 
     def get(self, task_id):
         if not isinstance(task_id, str) or not re.fullmatch(r"[0-9a-f]{32}", task_id):

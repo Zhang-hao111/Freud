@@ -6,6 +6,8 @@ type TaskField = {
   location: 'options' | 'request'
 }
 
+type TaskDefaults = { prompt?: string; values?: Record<string, string>; options?: Record<string, unknown> }
+
 export type WorkflowTask = {
   id: string
   label: string
@@ -14,6 +16,7 @@ export type WorkflowTask = {
   result_label: string
   fields: TaskField[]
   advanced: boolean
+  defaults?: TaskDefaults & { examples?: (TaskDefaults & { label: string })[] }
 }
 
 export function workflowPayload(task: WorkflowTask | undefined, values: Record<string, string>, advanced: string) {

@@ -35,8 +35,6 @@ def resource_reader(movie_lens):
                     'eof': next_offset >= path.stat().st_size, 'lines': lines,
                     'encoding': 'ISO-8859-1', 'bytes': path.stat().st_size}
         if action in {'graph', 'status'}:
-            if not session:
-                return {'status': 'unavailable', 'reason': '请先选择并构建图谱的对话'}
             try:
                 registry = movie_lens.graph_registry(session)
             except (ValueError, FileNotFoundError) as error:
@@ -59,7 +57,7 @@ def resource_reader(movie_lens):
                     ids.add(relation['target_id'])
                     nearby.append(relation)
             nodes = [registry.entities[identifier] for identifier in sorted(ids)]
-            selected = session.data.get('workflows', {}).get('graph_query_id')
+            selected = session.data.get('workflows', {}).get('graph_query_id') if session else None
             query = movie_lens.graph_job(session, selected) if selected else None
             if query and query.get('graph_version') != registry.report['graph_version']:
                 query = None

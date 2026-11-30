@@ -4,7 +4,7 @@
 
 ## Windows 原生运行
 
-需要 Python 3.11+、uv、Node.js 22.12+、pnpm。迭代三图谱构建与六种算法使用 Python、NumPy、SciPy 和 scikit-learn，可直接在 Windows 运行。现有第一轮 Hadoop 清洗仍需要可用 Hadoop 环境；Windows 运行迭代三时，先将已成功完成的第一、二轮产物原样复制进数据根目录。不得用原始数据或伪造报告冒充清洗产物。
+需要 Python 3.11+、uv、Node.js 22.12+、pnpm。迭代三图谱构建与六种算法使用 Python、NumPy、SciPy 和 scikit-learn，可直接在 Windows 运行。首次准备迭代一产物时，Windows 通过 WSL 的 `Ubuntu-24.04`（Java 11+、Python 3）执行真实 Hadoop Streaming 本地 MapReduce；可设置 `FREUD_WSL_DISTRO` 指定发行版。Hadoop jar 与配置只下载到项目 `.runtime/hadoop`，不修改虚拟机系统配置。已有有效产物时直接复用。
 
 PowerShell 在仓库目录执行：
 
@@ -12,7 +12,14 @@ PowerShell 在仓库目录执行：
 .\Start-Iteration3.ps1 -DataRoot C:\MovieLensData
 ```
 
-脚本安装插件依赖、构建网页、设置本进程的 `MOVIELENS_ROOT` 并启动服务。以后可以加 `-SkipBuild` 跳过已完成的网页构建。也可手动执行：
+脚本安装依赖、准备并验证清洗/六种模型/知识图谱与默认查询、构建网页并启动服务。首次完整训练需要数分钟；后续启动校验 `prepared.json` 后复用。可用 `-SkipBuild` 跳过已完成的网页构建，`-SkipPrepare` 跳过前置准备。也可单独准备：
+
+```powershell
+uv run --extra movielens python tools/setup_hadoop.py
+uv run --extra movielens python tools/prepare_iteration3.py --data-root C:\MovieLensData
+```
+
+准备脚本保存真实版本 ID、通过验证的用户/电影样例及各任务验证结果到数据目录 `prepared.json`；文件和大型产物不提交 Git。原始 `.dat` 更新后旧预置不再自动挂载，应重新准备。可以使用 `--force` 重跑整个流程。手动启动：
 
 ```powershell
 uv sync --extra movielens
@@ -24,7 +31,7 @@ $env:MOVIELENS_ROOT = 'C:\MovieLensData'
 uv run --extra movielens freud-web
 ```
 
-浏览器访问 `http://127.0.0.1:8875/`。迭代三及数据文件预览不调用通用 Shell，因此不需要 Bubblewrap、WSL 或虚拟机。通用编程助手的 Linux Shell 隔离能力不在本轮 Windows 支持范围内。
+浏览器访问 `http://127.0.0.1:8875/`。网页、模型查询与图算法在 Windows 运行；只有第一轮 Hadoop 清洗通过 WSL 执行，不需要 Bubblewrap。通用编程助手的 Linux Shell 隔离能力不在本轮 Windows 支持范围内。
 
 数据目录：
 
@@ -40,12 +47,12 @@ C:\MovieLensData\
 
 ## 页面操作
 
-1. 新建对话，选择「构建知识图谱」。同一对话已完成清洗和训练时自动沿用任务 ID；否则在高级参数填写 `{"iteration1_id":"...","iteration2_id":"..."}`。
+1. 准备完成后，新对话直接使用已校验的默认产物，可立即选择任意任务。任务描述、用户/电影 ID、训练参数和前置版本 ID 自动填写且可修改。「查询分析结果」还提供分类、聚类、降维三组可编辑样例。重新清洗/训练后，同一对话优先使用其新版本；图谱不匹配时须重新构建。
 2. 看到校验通过后，打开右侧「知识图谱」。图谱浏览器按用户、电影、类型着色；输入 ID 定位节点，点击节点或关系查看来源、属性、评分、版本与截止时间，再点击「展开该节点关联」。浏览器只显示最多 80 条邻接关系的局部视图，明确标记为样例。
 3. 选择「电影推荐」，填写用户 ID。默认对照基于内容与 Item-Item；高级参数可指定 `algorithm`、`top_k`、`exclude_movie_ids`、`exclude_genres`，以及 Item-Item 的 `parameters.neighbors`。
 4. 选择「电影社区」，可填目标 MovieID 或 `community_id`，高级参数 `{"parameters":{"clusters":8}}`。默认对照节点类型相似度 K-Means 和凝聚式层次聚类。右侧图谱浏览器展示最近一次社区结果的代表子图。
 5. 选择「链接分析」，默认比较 PageRank 与有限步惰性随机游走。可指定一个电影、一个用户或一个类型主题作为种子，例如 `{"topic":"Drama","top_k":10}`。
-6. 在原对话追问。配置兼容 OpenAI Chat Completions API 的 `config.json` 或 `LLM_API_KEY`、`LLM_MODEL`、`LLM_API_BASE` 后，LLM 提取图任务参数并基于真实结果回答；没有模型时仍能用表单/高级参数运行本地算法。所有结果和追问沿用现有独立会话文件存储。
+6. 在原对话追问。配置兼容 OpenAI Chat Completions API 的 `config.json` 或 `LLM_API_KEY`、`LLM_MODEL`、`LLM_API_BASE` 后，LLM 参与所有任务的需求理解和参数规划，再解读本地算法产出的真实证据并回答追问。表单值优先；LLM 不能改写算法结果。没有模型时仍能用表单/高级参数运行本地算法。所有结果和追问沿用现有独立会话文件存储。PackyAPI 配置 `api_base=https://www.packyapi.com/v1`、`model=deepseek-flash`；密钥仅保存在被 Git 忽略的本机 `config.json`，不要提交。
 
 命令行构建：
 

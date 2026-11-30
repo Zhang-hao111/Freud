@@ -103,7 +103,10 @@ def make_handler(app):
             if path == '/api/workspaces':
                 return self.reply(200, conversations.workspaces.list())
             if path == '/api/workflows':
-                return self.reply(200, conversations.workflows.catalog())
+                parameters = parse_qs(urlparse(self.path).query)
+                session_id = parameters.get('session_id', [None])[-1]
+                session = conversations.session(session_id) if session_id else None
+                return self.reply(200, conversations.workflows.catalog(session))
             resource = re.fullmatch(r'/api/resources/([a-z][a-z0-9-]*)', path)
             if resource:
                 parameters = {key: values[-1] for key, values in parse_qs(urlparse(self.path).query).items()}

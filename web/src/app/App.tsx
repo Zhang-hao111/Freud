@@ -116,8 +116,19 @@ export const App = () => {
     if (['recommendation', 'community', 'links'].includes(next) && !graphReady) {
       setError('请先在当前对话构建并校验知识图谱。'); return
     }
-    setMode(next); setMenuOpen(false); setOptionsText(''); setFieldValues({})
+    const defaults = tasks.find(task => task.id === next)?.defaults
+    setMode(next); setMenuOpen(false)
+    setOptionsText(defaults?.options && Object.keys(defaults.options).length ? JSON.stringify(defaults.options, null, 2) : '')
+    setFieldValues({ ...defaults?.values })
+    if (next !== 'chat') setDraft(defaults?.prompt || '')
   }
+  useEffect(() => {
+    if (busy) return
+    let active = true
+    const query = current ? `?session_id=${encodeURIComponent(current.id)}` : ''
+    void api('/api/workflows' + query).then(value => { if (active) setTasks(value) }).catch(failure => { if (active) setError(String(failure)) })
+    return () => { active = false }
+  }, [current?.id, busy])
   function newSession(next = workspaceId) {
     selection.current++
     setRemoteStatus('idle'); setStopping(false)
@@ -331,7 +342,7 @@ export const App = () => {
         <span title={current?.title}>{current?.title || '新对话'}</span>
         {tasks.some(task => task.id === 'graph-build') && <button className="data-toggle" aria-expanded={dataOpen} onClick={() => setDataOpen(!dataOpen)}>文件与图谱</button>}
       </div></header>
-      <div className="feed" ref={feed} aria-busy={busy || loadingSession}><div className="conversation-column content">{!current && !items.length && !loadingSession && !error && <div className="welcome"><h1>MovieLens 知识图谱 Agent</h1><p>选择数据任务，基于真实数据分析与追问。图谱校验通过后解锁三个图任务。</p><div className="welcome-tasks">{tasks.map(task => <button key={task.id} disabled={['recommendation', 'community', 'links'].includes(task.id) && !graphReady} onClick={() => { chooseMode(task.id); setDraft(task.hint) }}><strong>{task.label}</strong><span>{task.description}</span></button>)}</div></div>}
+      <div className="feed" ref={feed} aria-busy={busy || loadingSession}><div className="conversation-column content">{!current && !items.length && !loadingSession && !error && <div className="welcome"><h1>MovieLens 知识图谱 Agent</h1><p>{graphReady ? '真实数据产物已就绪。选择任务即可运行，任务描述、用户、电影和高级参数均可修改。' : '选择数据任务，基于真实数据分析与追问。图谱校验通过后解锁三个图任务。'}</p><div className="welcome-tasks">{tasks.map(task => <button key={task.id} disabled={['recommendation', 'community', 'links'].includes(task.id) && !graphReady} onClick={() => chooseMode(task.id)}><strong>{task.label}</strong><span>{task.description}</span></button>)}</div></div>}
         {items.map((item, index) => item.type === 'user' ? <div key={index} className="bubble">{item.content}</div> : item.type === 'assistant' ? <AssistantReply key={index} content={item.content || ''} workflowResult={item.workflow_result} /> : item.type === 'tool' ? <details key={index} className="tool"><summary>{item.tool}</summary><pre>{JSON.stringify(item.args, null, 2)}</pre></details> : item.type === 'result' ? <details key={index} className="result"><summary>工具结果</summary><pre>{item.content}</pre></details> : item.type === 'approval' ? <div key={index} className="approval"><strong>需要你的确认</strong><p>{item.reason}</p><pre>{item.tool} {JSON.stringify(item.args, null, 2)}</pre><button onClick={() => void approve(item, true)}>允许执行</button><button onClick={() => void approve(item, false)}>拒绝</button></div> : <div key={index} className="process-update">{item.content}</div>)}
         {(running || loadingSession) && <p className="status" role="status">{loadingSession ? '正在打开对话…' : remoteStatus === 'external' ? '此会话正在另一处运行…' : stopping ? '等待任务停止…' : '正在处理…'}</p>}{error && <p className="error" role="alert">{error}</p>}</div></div>
       <div className="conversation-column composer-wrap">
@@ -346,6 +357,10 @@ export const App = () => {
           <span>{selectedTask.label}</span><span aria-hidden="true">×</span></button>}</div>
         <div className={`composer ${inputStyle.card}`}>
         {selectedTask && <div className="workflow-controls">
+          {selectedTask.defaults?.examples?.map(example => <button type="button" key={example.label} onClick={() => {
+            setDraft(example.prompt || ''); setFieldValues({ ...example.values })
+            setOptionsText(example.options && Object.keys(example.options).length ? JSON.stringify(example.options, null, 2) : '')
+          }}>{example.label}</button>)}
           {selectedTask.fields.map(field => <input key={field.name} value={fieldValues[field.name] || ''}
             onChange={e => setFieldValues({ ...fieldValues, [field.name]: e.target.value })}
             placeholder={field.placeholder} aria-label={field.label} />)}

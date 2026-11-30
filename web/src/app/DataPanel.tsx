@@ -25,10 +25,9 @@ export function DataPanel({ sessionId, revision, open, onAvailability, onClose }
 
   async function refreshGraph() {
     const sequence = ++request.current
-    if (!sessionId) { setGraph(null); onAvailability(false); return }
     setLoading(true)
     try {
-      const value = await resource('graph', { session_id: sessionId })
+      const value = await resource('graph', sessionId ? { session_id: sessionId } : {})
       if (sequence === request.current) { setGraph(value); onAvailability(value.status === 'completed'); setError('') }
     } catch (failure) { if (sequence === request.current) { setError(String(failure)); onAvailability(false) } }
     finally { if (sequence === request.current) setLoading(false) }
@@ -71,6 +70,6 @@ export function DataPanel({ sessionId, revision, open, onAvailability, onClose }
       {graph?.status === 'completed' && graph.report ? <><span className="graph-valid">图谱校验通过</span><dl><dt>版本</dt><dd>{graph.report.graph_version}</dd><dt>实体</dt><dd>{graph.report.counts.entities.toLocaleString()}</dd><dt>关系</dt><dd>{graph.report.counts.relations.toLocaleString()}</dd><dt>训练截止</dt><dd>{graph.report.input.T1}</dd></dl><button className="graph-open" onClick={() => setExpanded(true)}>打开交互图谱浏览器 ↗</button><p>用户、电影、类型按颜色区分。点选节点查看来源、版本与训练期关系。</p></> : <p>{graph?.reason || '先在当前对话运行「构建知识图谱」。'}</p>}
     </section>}
     {error && <p className="error" role="alert">{error}</p>}
-    {expanded && graph && sessionId && <GraphView initial={graph} sessionId={sessionId} onClose={() => setExpanded(false)} />}
+    {expanded && graph && <GraphView initial={graph} sessionId={sessionId} onClose={() => setExpanded(false)} />}
   </aside>
 }

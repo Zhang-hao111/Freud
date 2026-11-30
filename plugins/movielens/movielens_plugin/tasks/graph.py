@@ -5,12 +5,13 @@ import re
 
 from agent.workflows import TaskField, WorkflowReply, WorkflowTask
 from movielens_plugin.graph.service import GraphService, TASK_ALGORITHMS, markdown
-from movielens_plugin.graph.store import GraphBuilder, GraphRegistry
+from movielens_plugin.graph.store import GraphBuilder
 
 
 class GraphTasks:
     def graph_registry(self, session, state=None):
-        state = state if state is not None else session.data.get('workflows', {})
+        state = state if state is not None else dict(session.data.get('workflows', {})) if session else {}
+        self.prepared.seed(state)
         identifier = state.get('graph_id')
         if not isinstance(identifier, str) or not re.fullmatch(r'[0-9a-f]{32}', identifier):
             raise ValueError('请先在当前对话构建并校验知识图谱')
@@ -26,7 +27,7 @@ class GraphTasks:
             path = self.analysis_output / training_id / 'registry.json'
             analysis = json.loads(path.read_text(encoding='utf-8'))
             expected['analysis_version'] = analysis['analysis_version']
-        return GraphRegistry(self.graph_output / identifier, expected)
+        return self.prepared.registry(identifier, expected)
 
     def build_graph(self, session, state, text, request, emit):
         options = request.get('options') or {}
@@ -137,7 +138,7 @@ class GraphTasks:
             return None
 
     def install_graph(self, workflows):
-        workflows.register('graph-build', WorkflowTask(
+        self.register_task(workflows, 'graph-build', WorkflowTask(
             '构建知识图谱', '迭代三 · 校验前两轮版本，构建训练期实体与关系',
             '默认使用本对话清洗和训练结果；高级参数可填写 iteration1_id、iteration2_id。',
             self.build_graph, self.followup_graph, '图谱', advanced=True, result_llm=self.result_llm))
@@ -148,7 +149,7 @@ class GraphTasks:
             ('community', '电影社区', '节点相似度 K-Means 与凝聚式层次聚类', (TaskField('movie_id', '目标电影（可选）', 'MovieID，可留空', 'integer'),)),
             ('links', '链接分析', 'PageRank 与有限步随机游走', (TaskField('movie_id', '种子电影（可选）', 'MovieID，可留空', 'integer'),)))
         for name, label, description, fields in definitions:
-            workflows.register(name, WorkflowTask(label, '迭代三 · ' + description,
+            self.register_task(workflows, name, WorkflowTask(label, '迭代三 · ' + description,
                 '先完成图谱校验；高级参数可指定 algorithm、top_k 和 parameters。',
                 self.graph_query(name), self.followup_graph_query, label, fields=fields,
                 advanced=True, result_llm=self.result_llm))

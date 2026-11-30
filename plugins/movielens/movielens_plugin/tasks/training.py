@@ -47,7 +47,7 @@ class TrainingTasks:
         return WorkflowReply(reply, None if show_report else training_evidence(registry))
 
     def install_training(self, workflows):
-        workflows.register('training', WorkflowTask(
+        self.register_task(workflows, 'training', WorkflowTask(
             '训练分析模型', '迭代二 · 使用清洗后的数据', '留空时使用本对话最近的清洗结果。',
             self.training, self.followup_training, '训练结果',
             fields=(TaskField('iteration1_id', '迭代一任务 ID', '迭代一任务 ID（留空使用当前对话）', 'text', 'request'),),

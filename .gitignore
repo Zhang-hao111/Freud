@@ -14,6 +14,8 @@ build/
 governance-runs/
 analysis-runs/
 graph-runs/
+.runtime/
+prepared.json
 ml-1m.zip
 ml-1m/
 

@@ -82,7 +82,7 @@ class AnalysisTasks:
         return WorkflowReply(grounded_follow_up(job, text), analysis_evidence(job))
 
     def install_analysis(self, workflows):
-        workflows.register('analysis', WorkflowTask(
+        self.register_task(workflows, 'analysis', WorkflowTask(
             '查询分析结果', '迭代二 · 分类、聚类与降维', '描述分类、聚类或降维问题。',
             self.analysis, self.followup_analysis, '分析结果',
             fields=(TaskField('user_ids', '用户 ID', '用户 ID，多个用逗号分隔', 'integer-list'),
