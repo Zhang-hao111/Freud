@@ -25,3 +25,5 @@ MovieLens `user_ids` 表单允许 `all`，发送 `options.user_ids="all"`，分�
 `GET /api/resources/movielens?action=graph-full` 返回全部节点的紧凑目录与关系分页；关系编码为 `[source_index,target_index,rating,timestamp]`，索引对应第一页 `nodes`，rating=0 表示电影类型关系。`offset` 默认 0、`limit` 默认 20000，最多 50000；后续页携带第一页 `graph_version` 作为 `version`，版本变化返回 400。`eof`、`next_offset`、`total_nodes`、`total_relations` 用于完整性校验；`sample_only=false`。
 
 `action=graph-entity&node=user:1` 返回完整节点属性、关联总数和全部关联的分页（默认 50，最多 200），及该页的邻居属性。零关联节点正常返回空页。允许无会话时浏览已校验预置图谱，有 `session_id` 时使用该会话的版本；原有 `action=graph` 仍供侧栏摘要及旧局部接口兼容。
+
+`action=graph-relation&index=0&version=<图谱版本>` 按完整关系数组下标返回对应的原始关系及来源，供分栏视图的连线点选使用。无效下标和版本不匹配返回 400；不会从紧凑关系的评分、时间自行猜测关系 ID。

@@ -36,14 +36,14 @@ def resource_reader(movie_lens):
             return {'name': name, 'offset': offset, 'next_offset': next_offset,
                     'eof': next_offset >= path.stat().st_size, 'lines': lines,
                     'encoding': 'ISO-8859-1', 'bytes': path.stat().st_size}
-        if action in {'graph', 'status', 'graph-full', 'graph-entity'}:
+        if action in {'graph', 'status', 'graph-full', 'graph-entity', 'graph-relation'}:
             try:
                 registry = movie_lens.graph_registry(session)
             except (ValueError, FileNotFoundError) as error:
                 return {'status': 'unavailable', 'reason': str(error)}
             if action == 'status':
                 return registry.report
-            if action in {'graph-full', 'graph-entity'}:
+            if action in {'graph-full', 'graph-entity', 'graph-relation'}:
                 return read_graph(registry, parameters)
             center = parameters.get('node')
             if center and center not in registry.entities:

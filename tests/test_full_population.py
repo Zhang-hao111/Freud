@@ -114,6 +114,17 @@ class FullPopulationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_graph(self.registry, {'action': 'graph-entity', 'node': 'user:missing'})
 
+    def test_clicked_relation_resolves_exact_provenance_by_full_graph_index(self):
+        for position in (0, len(self.registry.graph['relations']) - 1):
+            response = read_graph(self.registry, {'action': 'graph-relation', 'index': str(position),
+                                                   'version': self.report['graph_version']})
+            self.assertEqual(response['relation'], self.registry.graph['relations'][position])
+            self.assertIn('source', response['relation'])
+        for parameters in ({'index': '-1'}, {'index': str(len(self.registry.graph['relations']))},
+                           {'index': '0', 'version': 'old'}):
+            with self.assertRaises(ValueError):
+                read_graph(self.registry, {'action': 'graph-relation', **parameters})
+
 
 if __name__ == '__main__':
     unittest.main()

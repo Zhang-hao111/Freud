@@ -1,33 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-export type OverviewNode = { id: string; kind: string; label: string; genres: string[] }
+export type OverviewNode = { id: string; kind: string; label: string; genres: string[]; training_active?: boolean }
 export type OverviewEdge = [number, number, number, number]
 type Position = { x: number; y: number }
 const colors: Record<string, string> = { user: '#7168df', movie: '#159b82', genre: '#d59b30' }
 const world = 2200
 
 function layout(nodes: OverviewNode[]): Position[] {
-  const genres = nodes.filter(node => node.kind === 'genre').map(node => node.label).sort()
   const groups = new Map<string, number[]>()
   nodes.forEach((node, index) => {
-    const group = node.kind === 'movie' ? node.genres[0] || '' : node.kind
+    const group = node.kind
     const members = groups.get(group) || []
     members.push(index); groups.set(group, members)
   })
   const positions: Position[] = new Array(nodes.length)
   for (const [group, members] of groups) members.forEach((index, order) => {
-    let radius: number, angle: number
-    if (group === 'user') {
-      radius = 745 + 260 * Math.sqrt((order + 0.5) / members.length)
-      angle = order * Math.PI * (3 - Math.sqrt(5))
-    } else if (group === 'genre') {
-      radius = 140; angle = genres.indexOf(nodes[index].label) / Math.max(1, genres.length) * Math.PI * 2
-    } else {
-      const sector = Math.max(0, genres.indexOf(group))
-      angle = (sector + 0.1 + 0.8 * ((order * 0.61803398875) % 1)) / Math.max(1, genres.length) * Math.PI * 2
-      radius = 250 + 415 * Math.sqrt((order + 0.5) / members.length)
-    }
-    positions[index] = { x: world / 2 + radius * Math.cos(angle), y: world / 2 + radius * Math.sin(angle) }
+    const columns = group === 'genre' ? 1 : Math.max(1, Math.ceil(members.length / 200))
+    const rows = Math.ceil(members.length / columns)
+    const left = group === 'user' ? 100 : group === 'movie' ? 920 : 1940
+    const width = group === 'user' ? 500 : group === 'movie' ? 640 : 0
+    positions[index] = { x: left + Math.floor(order / rows) * width / Math.max(1, columns - 1),
+                         y: 150 + order % rows * 1850 / Math.max(1, rows - 1) }
   })
   return positions
 }
@@ -46,6 +39,7 @@ export function GraphCanvas({ nodes, edges, selectedId, onSelect }: {
   const [genreEdges, setGenreEdges] = useState(true)
   const [minimumRating, setMinimumRating] = useState(1)
   const [zoom, setZoom] = useState(100)
+  const previousSelection = useRef(selectedId)
   const positions = useMemo(() => layout(nodes), [nodes])
   const selectedIndex = useMemo(() => nodes.findIndex(node => node.id === selectedId), [nodes, selectedId])
   const visible = useMemo(() => nodes.map(node => visibleKinds[node.kind as keyof typeof visibleKinds]), [nodes, visibleKinds])
@@ -149,13 +143,15 @@ export function GraphCanvas({ nodes, edges, selectedId, onSelect }: {
   }, [nodes, positions, raster, filteredEdges, visible, selectedIndex])
 
   useEffect(() => {
+    if (previousSelection.current === selectedId) return
+    previousSelection.current = selectedId
     if (selectedIndex < 0) return
     const view = viewport.current, point = positions[selectedIndex]
     const minimum = Math.min(view.width, view.height) / (world + 80)
     view.scale = Math.max(view.scale, minimum * 5)
     view.x = view.width / 2 - point.x * view.scale; view.y = view.height / 2 - point.y * view.scale
     setZoom(Math.round(view.scale / minimum * 100)); paint.current()
-  }, [selectedIndex, positions])
+  }, [selectedId, selectedIndex, positions])
 
   return <section className="full-graph-display" aria-label="完整知识图谱展示">
     <div className="graph-filters">

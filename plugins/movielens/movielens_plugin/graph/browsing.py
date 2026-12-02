@@ -19,6 +19,9 @@ def read_graph(registry, parameters):
     action = parameters['action']
     entities = registry.graph['entities']
     relations = registry.graph['relations']
+    if action == 'graph-relation':
+        position = page_number(parameters, 'index', 0, len(relations) - 1)
+        return {'status': 'completed', 'graph_version': version, 'relation': relations[position]}
     if action == 'graph-full':
         offset = page_number(parameters, 'offset', 0, len(relations))
         limit = page_number(parameters, 'limit', 20000, 50000)
