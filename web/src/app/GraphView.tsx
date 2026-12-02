@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { resource } from './DataPanel.js'
+import { GraphCanvas, type OverviewNode, type OverviewEdge } from './GraphCanvas.js'
 
 type GraphNode = { id: string; kind: string; properties: Record<string, unknown>; source: string; graph_version: string; training_cutoff: string }
 type Relation = { id: string; source_id: string; target_id: string; kind: string; properties: Record<string, unknown>; source: string }
@@ -8,41 +9,104 @@ export type GraphData = {
   report?: { graph_version: string; counts: { entities: number; relations: number }; input: { T1: string } }
   query?: { results: { algorithm: string; subgraph?: { movie_ids: number[]; edges: { source: number; target: number; weight: number }[] }; assignments?: Record<string, number>; communities?: { community: number; representatives: { movie_id: number; title: string }[] }[] }[] }
 }
-
-const colors: Record<string, string> = { user: '#6366f1', movie: '#159b82', genre: '#d59b30' }
-const label = (node: GraphNode) => String(node.properties.title || node.properties.name || `用户 ${node.properties.user_id}`)
+type CompleteGraph = { nodes: OverviewNode[]; edges: OverviewEdge[]; version: string }
+type EntityPage = { node: GraphNode; relations: Relation[]; nodes: GraphNode[]; total_relations: number; offset: number; next_offset: number; eof: boolean }
 
 export function GraphView({ initial, sessionId, onClose }: { initial: GraphData; sessionId?: string; onClose: () => void }) {
-  const [data, setData] = useState(initial)
-  const [selected, setSelected] = useState<GraphNode | Relation | null>(null)
+  const [graph, setGraph] = useState<CompleteGraph | null>(null)
+  const [loaded, setLoaded] = useState(0)
+  const [total, setTotal] = useState(initial.report?.counts.relations || 0)
+  const [selectedId, setSelectedId] = useState<string>()
+  const [detail, setDetail] = useState<EntityPage | null>(null)
+  const [relation, setRelation] = useState<Relation | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
   const [kind, setKind] = useState('user')
   const [identifier, setIdentifier] = useState('')
+  const [search, setSearch] = useState('')
   const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const sequence = useRef(0)
-  async function locate(node?: string) {
+  const detailAbort = useRef<AbortController>()
+  const session: Record<string, string> = sessionId ? { session_id: sessionId } : {}
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setGraph(null); setLoaded(0); setError(''); setDetail(null); setSelectedId(undefined)
+    async function load() {
+      const edges: OverviewEdge[] = []
+      let offset = 0, version = '', nodes: OverviewNode[] = []
+      while (!controller.signal.aborted) {
+        const page = await resource('graph-full', { ...(sessionId ? { session_id: sessionId } : {}), offset: String(offset), limit: '50000', ...(version ? { version } : {}) }, controller.signal)
+        if (page.status !== 'completed') throw new Error(page.reason || '图谱尚未准备完成')
+        if (offset === 0) { nodes = page.nodes; version = page.graph_version; setTotal(page.total_relations) }
+        if (page.graph_version !== version || page.offset !== offset || (!page.eof && page.next_offset <= offset)) throw new Error('图谱分页或版本不一致，请重新加载')
+        for (const edge of page.edges) edges.push(edge)
+        setLoaded(edges.length)
+        if (page.eof) {
+          if (edges.length !== page.total_relations || nodes.length !== page.total_nodes) throw new Error('图谱数量校验失败')
+          if (!controller.signal.aborted) setGraph({ nodes, edges, version })
+          return
+        }
+        offset = page.next_offset
+      }
+    }
+    void load().catch(failure => { if (!controller.signal.aborted) setError(String(failure)) })
+    return () => { controller.abort(); detailAbort.current?.abort(); sequence.current++ }
+  }, [sessionId, initial.report?.graph_version, attempt])
+
+  async function locate(node: string, offset = 0) {
+    if (!graph) return
+    if (!graph.nodes.some(item => item.id === node)) { setError('图谱中没有此节点。节点范围为清洗后的全部合法用户和电影。'); return }
     const current = ++sequence.current
+    detailAbort.current?.abort()
+    const controller = new AbortController(); detailAbort.current = controller
+    setSelectedId(node); setRelation(null); setDetailLoading(true); setError('')
+    if (offset === 0) setDetail(null)
     try {
-      const value = await resource('graph', { ...(sessionId ? { session_id: sessionId } : {}), ...(node ? { node } : {}) })
-      if (current === sequence.current) { setData(value); setError(''); setSelected(value.nodes?.find((item: GraphNode) => item.id === node) || null) }
-    } catch (failure) { if (current === sequence.current) setError(String(failure)) }
+      const value = await resource('graph-entity', { ...session, node, offset: String(offset), limit: '50', version: graph.version }, controller.signal)
+      if (value.status !== 'completed') throw new Error(value.reason || '无法读取节点')
+      if (current === sequence.current) setDetail(value)
+    } catch (failure) { if (current === sequence.current && !controller.signal.aborted) setError(String(failure)) }
+    finally { if (current === sequence.current) setDetailLoading(false) }
   }
-  const groups = ['user', 'movie', 'genre'].map(category => data.nodes.filter(node => node.kind === category))
-  const height = Math.max(650, Math.max(...groups.map(group => group.length)) * 28 + 70)
-  const positions = new Map<string, { x: number; y: number }>()
-  groups.forEach((group, column) => group.forEach((node, index) => positions.set(node.id, { x: 100 + column * 330, y: 65 + index * (height - 100) / Math.max(1, group.length - 1) })))
+
+  function download() {
+    if (!graph) return
+    const blob = new Blob([JSON.stringify({ graph_version: graph.version, nodes: graph.nodes, edge_fields: ['source_index', 'target_index', 'rating', 'timestamp'], edges: graph.edges, scope: '全部清洗实体与训练期评分/类型关系；详细属性通过节点详情读取。' })], { type: 'application/json' })
+    const url = URL.createObjectURL(blob), anchor = document.createElement('a')
+    anchor.href = url; anchor.download = `movielens-complete-${graph.version}.json`; anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  const matches = graph && search.trim() ? graph.nodes.filter(node => `${node.id} ${node.label}`.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 30) : []
+  const names = new Map(detail?.nodes.map(node => [node.id, String(node.properties.title || node.properties.name || `用户 ${node.properties.user_id}`)]))
   return <div className="graph-browser" role="dialog" aria-modal="true" aria-label="知识图谱浏览器">
-    <header><div><h2>知识图谱浏览器</h2><small>{data.report?.graph_version} · 仅显示可追溯的训练期关系</small></div><button onClick={onClose}>返回对话 ×</button></header>
-    <form className="graph-search" onSubmit={event => { event.preventDefault(); void locate(`${kind}:${identifier.trim()}`) }}><select aria-label="实体类型" value={kind} onChange={event => setKind(event.target.value)}><option value="user">用户</option><option value="movie">电影</option><option value="genre">类型</option></select><input aria-label="实体标识" placeholder={kind === 'genre' ? '例如 Drama' : '输入 ID'} value={identifier} onChange={event => setIdentifier(event.target.value)} required /><button>定位节点</button><button type="button" onClick={() => void locate()}>重置样例</button><span>{data.nodes.length} 个节点 / {data.relations.length} 条关系（局部样例）</span></form>
-    {error && <p className="error" role="alert">{error}</p>}
-    <div className="graph-browser-body"><div className="graph-canvas"><svg viewBox={`0 0 1000 ${height}`} role="img" aria-label="用户评分电影及电影所属类型的局部知识图谱">
-      {['用户', '电影', '类型'].map((name, index) => <text key={name} x={100 + index * 330} y="25" fill="currentColor">{name}</text>)}
-      {data.relations.map(relation => { const source = positions.get(relation.source_id), target = positions.get(relation.target_id); return source && target ? <line key={relation.id} x1={source.x} y1={source.y} x2={target.x} y2={target.y} stroke={selected?.id === relation.id ? '#e15e46' : '#b1c5c0'} strokeWidth={selected?.id === relation.id ? 3 : 1} onClick={() => setSelected(relation)}><title>{relation.kind} · {relation.id} {JSON.stringify(relation.properties)}</title></line> : null })}
-      {data.nodes.map(node => { const point = positions.get(node.id)!; return <g key={node.id} tabIndex={0} role="button" aria-label={node.id} onClick={() => setSelected(node)} onKeyDown={event => { if (event.key === 'Enter') setSelected(node) }}><circle cx={point.x} cy={point.y} r={selected?.id === node.id ? 7 : 5} fill={colors[node.kind]} /><text x={point.x + 10} y={point.y + 4} fontSize="11" fill="currentColor">{label(node).slice(0, 28)}</text><title>{node.id} · {label(node)}</title></g> })}
-    </svg></div><aside className="node-details"><h3>节点与关系详情</h3>{selected ? <><strong>{selected.id}</strong><pre>{JSON.stringify(selected, null, 2)}</pre>{'kind' in selected && ['user', 'movie', 'genre'].includes(selected.kind) && <button onClick={() => void locate(selected.id)}>展开该节点关联</button>}</> : <p>点击节点或连线查看原始属性、评分、来源、版本和训练截止时间。</p>}<p>蓝色：用户 · 绿色：电影 · 黄色：类型。显示的是有界局部图，不代表全部图谱。</p></aside></div>
-    {data.query?.results.filter(result => result.subgraph).map(result => {
-      const graph = result.subgraph!
-      const points = new Map(graph.movie_ids.map((movieId, index) => [movieId, { x: 220 + 170 * Math.cos(index / graph.movie_ids.length * 2 * Math.PI), y: 220 + 170 * Math.sin(index / graph.movie_ids.length * 2 * Math.PI) }]))
-      return <section className="community-preview" key={result.algorithm}><h3>{result.algorithm} · 代表性社区子图</h3><svg viewBox="0 0 440 440" role="img" aria-label="电影社区样例子图">{graph.edges.map(edge => { const source = points.get(edge.source)!, target = points.get(edge.target)!; return <line key={`${edge.source}-${edge.target}`} x1={source.x} y1={source.y} x2={target.x} y2={target.y} stroke="#bdccc8" /> })}{graph.movie_ids.map(movieId => { const point = points.get(movieId)!; return <g key={movieId} onClick={() => void locate(`movie:${movieId}`)}><circle cx={point.x} cy={point.y} r="6" fill={['#6366f1', '#159b82', '#d59b30', '#d26786'][(result.assignments?.[String(movieId)] || 0) % 4]} /><text x={point.x + 7} y={point.y} fontSize="10" fill="currentColor">{movieId}</text></g> })}</svg></section>
-    })}
+    <header><div><h2>完整知识图谱</h2><small>{graph?.version || initial.report?.graph_version} · 全部清洗用户和电影 · 评分关系截止训练期</small></div><button onClick={onClose}>返回对话 ×</button></header>
+    {!graph && <div className="graph-loading" role="status"><p>正在加载完整图谱：{loaded.toLocaleString()} / {total.toLocaleString()} 条关系</p><progress value={loaded} max={total || 1} /><p>完整加载后才显示全图，不抽样、不截断节点或关系。</p></div>}
+    {error && <p className="error" role="alert">{error} <button onClick={() => setAttempt(value => value + 1)}>重新加载全图</button></p>}
+    {graph && <>
+      <div className="graph-complete-counts" role="status">完整加载并校验：{graph.nodes.length.toLocaleString()} 个节点 / {graph.edges.length.toLocaleString()} 条关系 <button onClick={download}>下载完整图谱结构</button></div>
+      <form className="graph-search" onSubmit={event => { event.preventDefault(); void locate(`${kind}:${identifier.trim()}`) }}>
+        <select aria-label="实体类型" value={kind} onChange={event => setKind(event.target.value)}><option value="user">用户</option><option value="movie">电影</option><option value="genre">类型</option></select>
+        <input aria-label="实体标识" placeholder={kind === 'genre' ? '例如 Drama' : '输入 ID'} value={identifier} onChange={event => setIdentifier(event.target.value)} required /><button>定位节点</button>
+        <input aria-label="搜索全部节点" placeholder="搜索全部用户 ID / 电影名称" value={search} onChange={event => setSearch(event.target.value)} />
+      </form>
+      {search.trim() && <div className="graph-search-results">{matches?.length ? matches.map(node => <button key={node.id} onClick={() => { void locate(node.id); setSearch('') }}>{node.id} · {node.label}</button>) : <span>没有匹配节点</span>}<small>搜索范围为全部节点，最多显示前 30 项，请输入更具体的关键词。</small></div>}
+      <div className="graph-browser-body"><GraphCanvas nodes={graph.nodes} edges={graph.edges} selectedId={selectedId} onSelect={node => void locate(node)} />
+        <aside className="node-details"><h3>节点与全部关联</h3>
+          {detailLoading && <p role="status">正在读取节点关联…</p>}
+          {detail ? <><strong>{detail.node.id}</strong><p>{String(detail.node.properties.title || detail.node.properties.name || `用户 ${detail.node.properties.user_id}`)}</p>
+            {detail.node.properties.training_active === false && <p className="cold-start-note">无训练期评分。节点已保留，不能从中推断已观测喜好。</p>}
+            <details><summary>完整节点属性与来源</summary><pre>{JSON.stringify(detail.node, null, 2)}</pre></details>
+            <p>共 {detail.total_relations.toLocaleString()} 条关联；当前 {detail.total_relations ? detail.offset + 1 : 0}–{detail.next_offset}。所有关联均可翻页查看。</p>
+            <div className="graph-relation-pages"><button disabled={!detail.offset || detailLoading} onClick={() => void locate(detail.node.id, Math.max(0, detail.offset - 50))}>上一页关联</button><button disabled={detail.eof || detailLoading} onClick={() => void locate(detail.node.id, detail.next_offset)}>下一页关联</button></div>
+            <ul className="graph-relations">{detail.relations.map(item => {
+              const other = item.source_id === detail.node.id ? item.target_id : item.source_id
+              return <li key={item.id}><button onClick={() => void locate(other)}>{other} · {names.get(other)}</button><small>{item.kind === 'rated' ? `评分 ${item.properties.rating} · ${new Date(Number(item.properties.timestamp) * 1000).toLocaleDateString()}` : '属于该电影类型'}</small><button className="relation-inspect" onClick={() => setRelation(item)}>关系详情</button></li>
+            })}</ul>{relation && <section><h4>{relation.id}</h4><pre>{JSON.stringify(relation, null, 2)}</pre></section>}
+          </> : !detailLoading && <p>点击图中任意节点，或输入用户 ID、电影 ID 和类型定位。所有清洗后的用户和电影均可查找，包括无训练期评分的节点。</p>}
+        </aside>
+      </div>
+      {initial.query?.results.filter(result => result.subgraph).map(result => <details className="community-preview" key={result.algorithm}><summary>{result.algorithm} · 最近社区结果</summary><p>此处仅列代表电影，完整图谱始终保留上方全部节点。</p>{result.subgraph!.movie_ids.map(movieId => <button key={movieId} onClick={() => void locate(`movie:${movieId}`)}>电影 {movieId}</button>)}</details>)}
+    </>}
   </div>
 }

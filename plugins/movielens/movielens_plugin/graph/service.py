@@ -19,7 +19,7 @@ LABELS = {"content": "基于内容推荐", "item_item": "Item-Item 协同过滤"
           "pagerank": "PageRank", "random_walk": "惰性随机游走"}
 
 
-def positive_int(value, name, maximum=100000):
+def positive_int(value, name, maximum=9007199254740991):
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
         raise ValueError(f"{name} 必须是 1 到 {maximum} 的整数")
     return value
@@ -80,12 +80,13 @@ class GraphTool(BaseTool):
             if not recommendations:
                 raise ValueError("排除条件下没有有效候选电影")
             result.update(recommendations=recommendations, user_id=user_id,
+                          cold_start=not recommendations[0]['evidence'].get('personalized', True),
                           parameters={**({"neighbors": neighbors} if self.algorithm == "item_item" else {}),
                                       "top_k": count, "exclude_movie_ids": excluded,
                                       "exclude_genres": excluded_genres},
                           candidate_status="completed" if len(recommendations) == count else "insufficient_candidates",
                           limitations=["推荐分数不等于用户实际评分，也不构成喜好保证。",
-                                       "所有训练期已评分电影均已排除，未在训练图谱出现的候选不参与推荐。",
+                                       "所有训练期已评分电影均已排除；无高分历史用户使用明确标注的全体先验后备推荐，不代表个性化。",
                                        "评价只读取独立保存的验证/测试标签，不回写图谱。"])
             evaluation_path = self.registry.run_dir / f"evaluation-{self.algorithm}-{neighbors}-{count}.json"
             if evaluation_path.is_file():
@@ -144,6 +145,11 @@ class GraphTool(BaseTool):
                                         if self.algorithm == "pagerank" else {"steps": steps, "lazy_probability": 0.5}),
                                       "top_k": count},
                           seed={key: args[key] for key in ("movie_id", "user_id", "topic") if key in args})
+            if 'user_id' in args:
+                history = self.algorithms.history.get(args['user_id'], {})
+                result['cold_start'] = not any(item['properties']['rating'] >= 4 for item in history.values())
+                if result['cold_start']:
+                    result['limitations'].append('用户没有训练期高分历史，种子使用训练期全体评分先验，不是个性化偏好。')
         result["runtime_seconds"] = round(time.perf_counter() - started, 6)
         result["resource_usage"] = {"runtime_seconds": result["runtime_seconds"],
                                     "scope": "算法、证据与评价耗时；未测量全进程峰值内存"}
@@ -228,10 +234,15 @@ def markdown(job):
             for item in result["recommendations"]:
                 evidence = item["evidence"]
                 title = item["title"].replace("|", " / ")
+                if evidence.get('personalized') is False:
+                    lines.append(f"| {item['rank']} | {title}（{item['movie_id']}） | {item['score']:.6f} | 非个性化后备：训练评分 {evidence['training_ratings']} 条，先验权重 {evidence['prior_weight']} |")
+                    continue
                 lines.append(f"| {item['rank']} | {title}（{item['movie_id']}） | {item['score']:.6f} | 历史电影 {evidence['history_movie_id']}，评分 {evidence['history_rating']}，关系 {evidence['history_relation']} |")
                 paths += [f"\n推荐 {item['movie_id']} 的图谱路径：`{' → '.join(evidence['path'])}`；"
                           f"共享类型 {', '.join(evidence['shared_genres']) or '无（按共同评分关联）'}，相似度 {evidence['similarity']:.6f}。\n"]
             lines += paths
+            if result.get('cold_start'):
+                lines += ['', '**历史不足：本次为训练期全体先验后备推荐，两种算法使用同一默认策略，没有伪造个人评分路径。**']
             lines += ["", f"候选状态：{result['candidate_status']}。", "", "评价（独立留出标签）：", "```json",
                       json.dumps(result["evaluation"], ensure_ascii=False, indent=2), "```"]
         elif "communities" in result:

@@ -4,9 +4,9 @@ import { GraphView, type GraphData } from './GraphView.js'
 type DataFile = { name: string; bytes: number }
 type Preview = { name: string; lines: string[]; offset: number; next_offset: number; eof: boolean; encoding: string; bytes: number }
 
-export async function resource(action: string, parameters: Record<string, string> = {}) {
+export async function resource(action: string, parameters: Record<string, string> = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ action, ...parameters })
-  const response = await fetch(`/api/resources/movielens?${query}`)
+  const response = await fetch(`/api/resources/movielens?${query}`, { signal })
   const data = await response.json()
   if (!response.ok) throw new Error(data.error || '无法读取数据')
   return data

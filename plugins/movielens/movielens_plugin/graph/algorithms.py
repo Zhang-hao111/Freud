@@ -41,15 +41,45 @@ class GraphAlgorithms:
         norms = np.sqrt(np.asarray(ratings.power(2).sum(axis=0)).ravel())
         self.item_vectors = ratings @ sparse.diags(np.divide(1, norms, out=np.zeros_like(norms), where=norms > 0))
         self._projection = None
+        self._population = None
+
+    def population_prior(self):
+        if self._population is None:
+            counts = np.zeros(len(self.movie_ids))
+            sums = np.zeros(len(self.movie_ids))
+            for movies in self.history.values():
+                for movie_id, relation in movies.items():
+                    position = self.movie_index[movie_id]
+                    counts[position] += 1
+                    sums[position] += relation['properties']['rating']
+            mean = float(sums.sum() / max(1, counts.sum()))
+            scores = (sums + 20 * mean) / (counts + 20) / 5
+            self._population = counts, scores
+        return self._population
+
+    def cold_start_recommendations(self, user_id, count, excluded, excluded_genres):
+        counts, scores = self.population_prior()
+        blocked = set(excluded) | set(self.history.get(user_id, {}))
+        ranked = sorted((position for position, movie_id in enumerate(self.movie_ids)
+                         if counts[position] > 0 and movie_id not in blocked
+                         and not set(excluded_genres) & set(self.registry.movies[movie_id]['properties']['genres'])),
+                        key=lambda position: (-scores[position], -counts[position], self.movie_ids[position]))[:count]
+        return [{'rank': rank + 1, 'movie_id': self.movie_ids[position],
+                 'title': self.registry.movies[self.movie_ids[position]]['properties']['title'],
+                 'score': round(float(scores[position]), 8),
+                 'evidence': {'source': 'training-population-prior', 'personalized': False,
+                              'training_ratings': int(counts[position]), 'prior_weight': 20,
+                              'explanation': '用户没有训练期高分历史，使用训练期全体评分的平滑均分作默认推荐；两种算法此时共用该后备策略。'}}
+                for rank, position in enumerate(ranked)]
 
     def recommendations(self, algorithm, user_id, count=10, excluded=(), excluded_genres=(), neighbors=20):
-        if user_id not in self.history:
-            raise ValueError("未知用户或训练期历史不足")
-        history = self.history[user_id]
+        if user_id not in self.registry.users:
+            raise ValueError("未知用户")
+        history = self.history.get(user_id, {})
         positive = [(movie_id, relation) for movie_id, relation in history.items()
                     if relation["properties"]["rating"] >= 4]
         if not positive:
-            raise ValueError("用户训练期没有高分评分，无法提供可核验的推荐依据")
+            return self.cold_start_recommendations(user_id, count, excluded, excluded_genres)
         positive.sort(key=lambda pair: (-pair[1]["properties"]["timestamp"], pair[0]))
         history_indices = [self.movie_index[identifier] for identifier, _ in positive]
         weights = np.asarray([relation["properties"]["rating"] for _, relation in positive], dtype=float)
@@ -176,11 +206,14 @@ class GraphAlgorithms:
                 raise ValueError("目标电影不在训练期图谱中")
             initial[self.movie_index[movie_id]] = 1
         elif user_id is not None:
-            if user_id not in self.history:
-                raise ValueError("目标用户不在训练期图谱中")
-            for identifier, rating in self.history[user_id].items():
+            if user_id not in self.registry.users:
+                raise ValueError("未知用户")
+            for identifier, rating in self.history.get(user_id, {}).items():
                 if rating["properties"]["rating"] >= 4:
                     initial[self.movie_index[identifier]] = rating["properties"]["rating"]
+            if initial.sum() == 0:
+                counts, population = self.population_prior()
+                initial = np.where(counts > 0, population, 0)
         elif topic is not None:
             if topic not in GENRES:
                 raise ValueError("未知电影类型主题")

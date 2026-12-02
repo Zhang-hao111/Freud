@@ -66,6 +66,7 @@ class TaskLLM:
             '输出 summary（一句话执行计划）、options（只补充用户明确给出的参数）。'
             '若为 analysis，还须输出 task：classification、clustering 或 reduction；'
             '分别表示分类预测、用户聚类、降维。分类算法 logistic_regression/random_forest，'
+            'user_ids 可以为 "all"，表示全部清洗用户，不要转换或缩小这个范围。'
             '聚类算法 kmeans/dbscan，降维算法 pca/truncated_svd。'
             '未指定算法时不填 algorithm，默认对照两种算法。'
             '表单和高级参数优先，不能覆盖；不能猜测任务 ID、版本或样本。'
@@ -88,6 +89,8 @@ class TaskLLM:
                 raise ValueError('LLM 未给出有效的分析任务')
             prompt = names[payload['task']]
         updated = {**request, 'options': {**options, **(request.get('options') or {})}}
+        if task == 'analysis' and 'user_ids' in (request.get('options') or {}):
+            updated['options'].pop('user_id', None)
         return prompt, updated, str(payload.get('summary', '调用本地算法完成任务'))[:300]
 
     def graph_plan(self, task, question, options):
@@ -122,6 +125,8 @@ class TaskLLM:
             "DBSCAN 的聚类指标只覆盖非噪声用户；不能根据隔离后的高分断言原始记录已修复。"
             "使用简短中文纯文本，不输出表格、链接或代码。"
             "回答不超过500个汉字，优先回答本次问题。"
+            "history_status 为 no_history/insufficient 时，画像含训练期先验填充，不得描述成已观测喜好。"
+            "cold_start 为 true 或 personalized 为 false 时，推荐和种子是全体先验后备策略，不是个性化结果。"
         )
         if 'graph_version' in evidence:
             instruction += ('本次为知识图谱任务，推荐依据须引用已提供的真实路径。'

@@ -16,7 +16,7 @@ GENRES = ("Action", "Adventure", "Animation", "Children's", "Comedy", "Crime",
           "Documentary", "Drama", "Fantasy", "Film-Noir", "Horror", "Musical",
           "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western")
 FEATURE_VERSION = "ml1m-event-features-v1"
-PROFILE_VERSION = "ml1m-user-profiles-v2"
+PROFILE_VERSION = "ml1m-user-profiles-v3-all-users"
 
 
 def digest(path):
@@ -245,22 +245,26 @@ def user_profiles(dataset, min_history=2):
             position = genre_index[genre]
             sums[rating.user_id][position] += rating.rating
             counts[rating.user_id][position] += 1
-    eligible = sorted(user_id for user_id, stat in totals.items() if stat["count"] >= min_history)
-    insufficient = sorted(set(dataset.users) - set(eligible))
+    eligible = sorted(dataset.users)
+    insufficient = [user_id for user_id in eligible if totals[user_id]['count'] < min_history]
     if len(eligible) < 3:
-        raise ValueError("训练期历史充足的用户少于 3 个，无法聚类和降维")
-    global_genre_sum = sum((sums[user_id] for user_id in eligible), np.zeros(len(GENRES)))
-    global_genre_count = sum((counts[user_id] for user_id in eligible), np.zeros(len(GENRES)))
+        raise ValueError("用户少于 3 个，无法聚类和降维")
+    global_genre_sum = sum(sums.values(), np.zeros(len(GENRES)))
+    global_genre_count = sum(counts.values(), np.zeros(len(GENRES)))
     global_means = np.divide(global_genre_sum, global_genre_count,
                              out=np.full(len(GENRES), 3.0), where=global_genre_count > 0)
+    total_count = sum(stat['count'] for stat in totals.values())
+    global_mean = sum(stat['sum'] for stat in totals.values()) / max(1, total_count)
+    global_positive = sum(stat['positive'] for stat in totals.values()) / max(1, total_count)
     matrix = []
     details = {}
     for user_id in eligible:
         means = np.divide(sums[user_id], counts[user_id], out=global_means.copy(),
                           where=counts[user_id] > 0)
         frequencies = counts[user_id] / max(1, totals[user_id]["count"])
-        overall_mean = totals[user_id]["sum"] / totals[user_id]["count"]
-        positive_rate = totals[user_id]["positive"] / totals[user_id]["count"]
+        history_count = totals[user_id]['count']
+        overall_mean = totals[user_id]["sum"] / history_count if history_count else global_mean
+        positive_rate = totals[user_id]["positive"] / history_count if history_count else global_positive
         vector = np.concatenate((means / 5.0, frequencies,
                                  [math.log1p(totals[user_id]["count"]), overall_mean / 5.0,
                                   positive_rate]))
@@ -271,6 +275,9 @@ def user_profiles(dataset, min_history=2):
             "history_count": totals[user_id]["count"],
             "mean_rating": round(overall_mean, 4),
             "positive_rate": round(positive_rate, 4),
+            "history_status": "no_history" if not history_count else "insufficient" if history_count < min_history else "sufficient",
+            "imputed_genres": [genre for genre, count in zip(GENRES, counts[user_id]) if count == 0],
+            "imputation": "未观测类型均分使用训练期全体均分；无历史时总体均分和高分比例也使用全体先验，类型频率为零。",
             "top_genres": [{"genre": genre, "mean_rating": round(float(mean), 4),
                             "ratings": int(count)} for genre, mean, count in ranked[:3]],
         }

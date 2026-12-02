@@ -31,7 +31,9 @@ class MovieLens(GovernanceTasks, TrainingTasks, AnalysisTasks, GraphTasks):
 
     def register_task(self, workflows, name, task):
         def run(session, state, text, request, emit):
-            self.prepared.seed(state)
+            previous_training = state.get('training_id')
+            if self.prepared.seed(state) and previous_training:
+                emit({'type': 'progress', 'content': '已切换到相同清洗版本的全用户产物，历史结果文件保留原版本'})
             if self.result_llm and name not in ('recommendation', 'community', 'links'):
                 emit({'type': 'progress', 'content': 'LLM 理解需求并规划本地任务'})
                 text, request, summary = self.result_llm.workflow_plan(name, text, request)

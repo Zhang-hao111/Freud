@@ -1,4 +1,6 @@
-"""Read-only raw data previews and bounded knowledge graph inspection."""
+"""Read-only raw data previews and complete knowledge graph inspection."""
+
+from movielens_plugin.graph.browsing import read_graph
 
 
 RAW_FILES = ('README', 'movies.dat', 'ratings.dat', 'users.dat')
@@ -34,13 +36,15 @@ def resource_reader(movie_lens):
             return {'name': name, 'offset': offset, 'next_offset': next_offset,
                     'eof': next_offset >= path.stat().st_size, 'lines': lines,
                     'encoding': 'ISO-8859-1', 'bytes': path.stat().st_size}
-        if action in {'graph', 'status'}:
+        if action in {'graph', 'status', 'graph-full', 'graph-entity'}:
             try:
                 registry = movie_lens.graph_registry(session)
             except (ValueError, FileNotFoundError) as error:
                 return {'status': 'unavailable', 'reason': str(error)}
             if action == 'status':
                 return registry.report
+            if action in {'graph-full', 'graph-entity'}:
+                return read_graph(registry, parameters)
             center = parameters.get('node')
             if center and center not in registry.entities:
                 raise ValueError('图谱中没有此节点')

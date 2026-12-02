@@ -70,6 +70,8 @@ def grounded_follow_up(job, question):
                   "reduction": reduction_metrics}[job["task"]]
         return "实际登记的评价结果\n\n" + "\n".join(render(items))
     if job["task"] == "classification":
+        if 'users' in results[0]:
+            return '；'.join(f"{item['algorithm']} 已对 {len(item['users'])} 位用户计算电影 {item['movie_id']} 的高分概率；全部结果可下载 JSON。" for item in results)
         return "；".join(
             f"{item['algorithm']} 对 UserID {item['user_id']}、MovieID {item['movie_id']} 的预测类别为 "
             f"{item['prediction']}，高分概率 {item['positive_probability']}"
@@ -98,12 +100,16 @@ class AnalysisService:
             raise ValueError("请输入自然语言分析问题")
         task = infer_task(prompt)
         algorithms = requested_algorithm(prompt, algorithm, task)
+        if user_ids == 'all':
+            registry = AnalysisRegistry(self.results_path)
+            user_ids = sorted(int(identifier) for identifier in registry.feature_state['user_metadata'])
         if task == "classification":
             if user_id is None and isinstance(user_ids, list) and len(user_ids) == 1:
                 user_id = user_ids[0]
-            if user_id is None or movie_id is None:
+            if movie_id is None or (user_id is None and not isinstance(user_ids, list)):
                 raise ValueError("分类任务必须提供 UserID 和 MovieID")
-            arguments = {"user_id": int(user_id), "movie_id": int(movie_id)}
+            arguments = ({'user_ids': [int(value) for value in user_ids], 'movie_id': int(movie_id)}
+                         if user_id is None else {"user_id": int(user_id), "movie_id": int(movie_id)})
         else:
             selected = user_ids if user_ids is not None else ([user_id] if user_id is not None else None)
             if not isinstance(selected, list) or not selected:

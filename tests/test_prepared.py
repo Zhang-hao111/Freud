@@ -90,6 +90,27 @@ class PreparedTests(unittest.TestCase):
         finally:
             path.write_bytes(original)
 
+    def test_legacy_session_reuses_full_population_only_for_same_cleaned_version(self):
+        identifier = 'd' * 32
+        directory = self.root / 'analysis-runs' / identifier
+        directory.mkdir(exist_ok=True)
+        original = json.loads((self.root / 'analysis-runs' / self.manifest['training_id'] / 'registry.json').read_text())
+        original['profiles']['version'] = 'ml1m-user-profiles-v2'
+        path = directory / 'registry.json'
+        path.write_text(json.dumps(original), encoding='utf-8')
+        state = {'training_id': identifier, 'training_ids': [identifier], 'governance_id': self.first_id,
+                 'graph_query_id': 'old-query', 'graph_queries': {'old-query': 'old-graph'}}
+        self.assertTrue(self.movie_lens.prepared.seed(state))
+        self.assertEqual(state['training_id'], self.manifest['training_id'])
+        self.assertIn(identifier, state['training_ids'])
+        self.assertNotIn('graph_query_id', state)
+        self.assertEqual(state['graph_queries']['old-query'], 'old-graph')
+        original['input']['data_version'] = 'different-version'
+        path.write_text(json.dumps(original), encoding='utf-8')
+        state = {'training_id': identifier}
+        self.assertFalse(self.movie_lens.prepared.seed(state))
+        self.assertEqual(state['training_id'], identifier)
+
     def test_llm_plans_all_non_graph_query_tasks_with_form_priority(self):
         provider = Mock()
         llm = TaskLLM(provider)

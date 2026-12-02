@@ -270,15 +270,18 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "未找到已登记"):
             AnalysisRegistry(self.root / "missing")
 
-    def test_insufficient_history_user_fails_without_group_placeholder(self):
+    def test_insufficient_history_user_has_explicit_profile_status(self):
         short_run = create_iteration1_run(self.root / "short-history", short_user=True)
         short_output = self.root / "short-history-analysis"
         AnalysisTrainer(short_run, short_output, min_history=3, clusters=3,
                         dbscan_eps=2.5, dbscan_min_samples=2,
                         target_dimensions=2).run(task_id="short-history")
         result = tool_catalog(AnalysisRegistry(short_output))["kmeans"].execute({"user_ids": [8]})
-        self.assertFalse(result.success)
-        self.assertIn("训练期历史不足", result.error)
+        self.assertTrue(result.success, result.error)
+        profile = json.loads(result.data)['users'][0]['profile']
+        self.assertEqual(profile['history_status'], 'insufficient')
+        self.assertEqual(profile['history_count'], 2)
+        self.assertIn('先验', profile['imputation'])
 
     def test_agent_defaults_to_two_algorithms_and_supports_follow_up(self):
         agent = AnalysisService(self.output_dir)

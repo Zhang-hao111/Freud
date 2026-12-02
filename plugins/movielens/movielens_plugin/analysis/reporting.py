@@ -159,7 +159,16 @@ def query_markdown(job, artifact_url, include_report_link=True):
     results = {item["algorithm"]: item for item in job["results"]}
     first = job["results"][0]
     lines = []
-    if job["task"] == "classification":
+    if job['task'] == 'classification' and 'users' in first:
+        lines += [f"### 全用户分类预测 · MovieID {first['movie_id']}", '',
+                  f"**{first['movie_title']}** · 已计算 {len(first['users']):,} 位用户。页面显示前 50 位，下载 JSON 含全部结果。",
+                  '', '| 算法 | UserID | 高分概率 | 预测类别 | 历史状态 |', '| --- | --- | ---: | --- | --- |']
+        for name, item in results.items():
+            for user in item['users'][:50]:
+                lines.append(f"| {NAMES[name]} | {user['user_id']} | {user['positive_probability']:.2%} | "
+                             f"{'≥ 4 分' if user['prediction'] else '< 4 分'} | {user['history_status']} |")
+        lines += ['', '#### 验证与测试指标', '', *classifier_metrics(results)]
+    elif job["task"] == "classification":
         lines += [
             f"### UserID {first['user_id']} · MovieID {first['movie_id']}", "",
             f"**{first['movie_title']}**。假设该用户发生评分，预测是否会给出 **≥ 4 分**。", "",
@@ -180,7 +189,8 @@ def query_markdown(job, artifact_url, include_report_link=True):
         for name, item in results.items():
             lines += ["", f"#### {NAMES[name]}", ""]
             groups = {}
-            for user in item["users"]:
+            lines += [f"已计算 {len(item['users']):,} 位用户；页面最多显示前 50 位，全部结果可下载 JSON。"]
+            for user in item["users"][:50]:
                 label = user["cluster"]
                 group = user["group_summary"]
                 profile = user["profile"]
@@ -188,7 +198,7 @@ def query_markdown(job, artifact_url, include_report_link=True):
                 genres = "、".join(genre["genre"] for genre in profile["top_genres"]) or "暂无"
                 assignment = "噪声点（未分配群体）" if user["noise"] else f"群体 {label}"
                 lines.append(f"- UserID **{user['user_id']}** · {assignment}。训练期 {profile['history_count']} 条评分，"
-                             f"均分 {profile['mean_rating']}，偏好类型 {genres}。")
+                             f"均分 {profile['mean_rating']}，偏好类型 {genres}。历史状态：{profile.get('history_status', 'sufficient')}。")
             for label, group in groups.items():
                 if label == -1:
                     continue
@@ -201,9 +211,10 @@ def query_markdown(job, artifact_url, include_report_link=True):
         for name, item in results.items():
             comparison = item["cluster_comparison"]
             lines += ["", f"#### {NAMES[name]} 坐标及分组", "",
+                      f"已计算 {len(item['coordinates']):,} 位用户；页面最多显示前 50 位，全部坐标和历史状态可下载 JSON。", '',
                       "| UserID | 降维坐标 | 原始群体 | 降维后群体 |",
                       "| --- | --- | ---: | ---: |"]
-            for point, groups in zip(item["coordinates"], comparison["user_assignments"]):
+            for point, groups in zip(item["coordinates"][:50], comparison["user_assignments"][:50]):
                 coords = ", ".join(str(n) for n in point["values"])
                 old, new = groups["original_cluster"], groups["reduced_cluster"]
                 lines.append(f"| {point['user_id']} | {coords} | "

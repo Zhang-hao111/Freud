@@ -8,16 +8,53 @@ from pathlib import Path
 from movielens_plugin import MovieLens
 from movielens_plugin.analysis.service import AnalysisService
 from movielens_plugin.analysis.training import AnalysisTrainer
+from movielens_plugin.analysis.data import PROFILE_VERSION
 from movielens_plugin.graph.service import GraphService
 from movielens_plugin.graph.store import GraphBuilder, GraphRegistry, write_json
 from movielens_plugin.governance.pipeline import digest
 
 
+def verify_population(movie_lens, manifest):
+    registry = GraphRegistry(movie_lens.graph_output / manifest['graph_id'])
+    analysis = AnalysisService(movie_lens.analysis_output / manifest['training_id'])
+    users = set(registry.users)
+    result_ids = {}
+    for task, prompt in (('classification', '分类预测'), ('clustering', '用户聚类'), ('reduction', '降维对照')):
+        job = analysis.run(prompt, user_ids='all', movie_id=manifest['movie_id'])
+        for result in job['results']:
+            records = result['coordinates'] if task == 'reduction' else result['users']
+            if {item['user_id'] for item in records} != users:
+                raise ValueError(f'{task} 未完整覆盖清洗用户')
+        target = movie_lens.analysis_output / manifest['training_id'] / 'population-queries' / (task + '.json')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_json(target, job)
+        result_ids[task] = {'status': 'completed', 'users': len(users),
+                            'result_path': str(target.relative_to(movie_lens.analysis_output / manifest['training_id']))}
+    cold = [identifier for identifier, node in registry.users.items() if not node['properties'].get('training_active', True)]
+    if cold:
+        service = GraphService(registry)
+        for task in ('recommendation', 'links'):
+            job = service.run(task, {'user_id': cold[0], 'top_k': 3})
+            if any(not result.get('cold_start') for result in job['results']):
+                raise ValueError('冷启动结果缺少后备策略标记')
+            result_ids[task] = {'status': 'completed', 'cold_start_user': cold[0]}
+    manifest['population_verification'] = {'users': len(users), 'movies': len(registry.movies), 'tasks': result_ids}
+    print(f"Verified all {len(users)} users and {len(registry.movies)} movies", flush=True)
+    return manifest
+
+
 def prepare(root, force=False):
     movie_lens = MovieLens(root)
-    if not force and movie_lens.prepared.manifest():
+    prepared = movie_lens.prepared.manifest() if not force else {}
+    if prepared:
+        verification = prepared.get('population_verification', {}).get('tasks', {})
+        if any(not verification.get(task, {}).get('result_path') or not (
+                movie_lens.analysis_output / prepared['training_id'] / verification[task]['result_path']).is_file()
+                for task in ('classification', 'clustering', 'reduction')):
+            prepared = verify_population(movie_lens, dict(prepared))
+            write_json(Path(root) / 'prepared.json', prepared)
         print('Prerequisites verified; ready to run.', flush=True)
-        return movie_lens.prepared.manifest()
+        return prepared
     governance = None
     hashes = {table: digest(movie_lens.source / (table + '.dat')) for table in ('users', 'movies', 'ratings')}
     if not force:
@@ -35,7 +72,8 @@ def prepare(root, force=False):
     if not force:
         for path in sorted(movie_lens.analysis_output.glob('*/registry.json'), key=lambda path: path.stat().st_mtime, reverse=True):
             candidate = json.loads(path.read_text(encoding='utf-8'))
-            if candidate.get('status') == 'completed' and candidate['input'].get('iteration1_task_id') == governance['task_id']:
+            if (candidate.get('status') == 'completed' and candidate['input'].get('iteration1_task_id') == governance['task_id']
+                    and candidate.get('profiles', {}).get('version') == PROFILE_VERSION):
                 training = candidate
                 break
     if training is None:
@@ -69,6 +107,7 @@ def prepare(root, force=False):
     manifest = {'governance_id': governance['task_id'], 'training_id': training['task_id'],
                 'graph_id': graph['task_id'], 'user_id': user_id, 'movie_id': movie_id,
                 'verification': verification}
+    verify_population(movie_lens, manifest)
     write_json(Path(root) / 'prepared.json', manifest)
     print('Ready: ' + str(Path(root) / 'prepared.json'), flush=True)
     return manifest

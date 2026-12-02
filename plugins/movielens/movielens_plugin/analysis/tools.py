@@ -58,8 +58,6 @@ class AnalysisRegistry:
         key = str(user_id)
         if key not in self.feature_state["user_metadata"]:
             raise ValueError(f"未知 UserID：{user_id}")
-        if user_id in self.profiles["insufficient_user_ids"]:
-            raise ValueError(f"UserID {user_id} 训练期历史不足，未生成画像结果")
         if key not in self.profiles["details"]:
             raise ValueError(f"UserID {user_id} 的画像结果不可用")
         return key
@@ -77,24 +75,30 @@ class RegisteredTool(BaseTool):
 
 class ClassificationTool(RegisteredTool):
     parameters = {"type": "object", "properties": {
-        "user_id": {"type": "integer"}, "movie_id": {"type": "integer"}},
-        "required": ["user_id", "movie_id"], "additionalProperties": False}
+        "user_id": {"type": "integer"}, "user_ids": {"type": "array", "items": {"type": "integer"}},
+        "movie_id": {"type": "integer"}},
+        "required": ["movie_id"], "additionalProperties": False}
 
     def execute(self, args):
         try:
-            if set(args) != {"user_id", "movie_id"}:
-                raise ValueError("分类工具需要且只接受 user_id 和 movie_id")
-            user_id, movie_id = int(args["user_id"]), int(args["movie_id"])
+            if set(args) not in ({'user_id', 'movie_id'}, {'user_ids', 'movie_id'}):
+                raise ValueError("分类工具需要 movie_id 和 user_id 或 user_ids")
+            user_ids = args.get('user_ids', [args.get('user_id')])
+            if not isinstance(user_ids, list) or not user_ids:
+                raise ValueError('分类用户集合不能为空')
+            user_ids, movie_id = [int(value) for value in user_ids], int(args['movie_id'])
             item = self.registry.data["classification"]["algorithms"][self.algorithm]
             model = joblib.load(self.registry.path(item["model_path"]))
-            features = inference_feature(self.registry.feature_state, user_id, movie_id)
-            probability = float(model.predict_proba(features)[0, 1])
+            features = np.vstack([inference_feature(self.registry.feature_state, user_id, movie_id) for user_id in user_ids])
+            probabilities = model.predict_proba(features)[:, 1]
+            predictions = [{'user_id': user_id, 'positive_probability': round(float(probability), 6),
+                            'prediction': int(probability >= item['parameters']['threshold']),
+                            'history_status': 'sufficient' if self.registry.feature_state['users'].get(str(user_id), {}).get('count', 0) >= self.registry.data['profiles']['min_history'] else 'insufficient'}
+                           for user_id, probability in zip(user_ids, probabilities)]
             payload = {
                 "status": "completed", "task": "classification", "algorithm": self.algorithm,
-                "user_id": user_id, "movie_id": movie_id,
+                "movie_id": movie_id,
                 "movie_title": self.registry.feature_state["movie_metadata"][str(movie_id)]["title"],
-                "prediction": int(probability >= item["parameters"]["threshold"]),
-                "positive_probability": round(probability, 6),
                 "positive_class": self.registry.data["classification"]["positive_class"],
                 "model_version": item["model_version"], "parameters": item["parameters"],
                 "validation_metrics": item["validation_metrics"], "test_metrics": item["test_metrics"],
@@ -103,8 +107,13 @@ class ClassificationTool(RegisteredTool):
                 "data_split": self.registry.data["split"],
                 "time_boundaries": {"T1": self.registry.data["input"]["T1"],
                                     "T2": self.registry.data["input"]["T2"]},
-                "limitations": [self.registry.data["limitations"][0], self.registry.data["limitations"][1]],
+                "limitations": [self.registry.data["limitations"][0], self.registry.data["limitations"][1],
+                                '覆盖全部清洗用户；历史不足时统计特征采用训练期全体先验，概率不是已验证的个人喜好。'],
             }
+            if 'user_id' in args:
+                payload.update(predictions[0])
+            else:
+                payload.update(users=predictions, total_users=len(predictions))
             return ToolResult(True, data=json.dumps(payload, ensure_ascii=False))
         except (KeyError, TypeError, ValueError, FileNotFoundError) as error:
             return self.fail(error)
@@ -248,7 +257,8 @@ class ReductionTool(RegisteredTool):
             ]
             payload = {
                 "status": "completed", "task": "reduction", "algorithm": self.algorithm,
-                "coordinates": [{"user_id": user_id, "values": result["coordinates"][key]}
+                "coordinates": [{"user_id": user_id, "values": result["coordinates"][key],
+                                 "history_status": self.registry.profiles['details'][key].get('history_status', 'sufficient')}
                                 for user_id, key in zip(user_ids, keys)],
                 "result_version": result["result_version"], "parameters": result["parameters"],
                 "original_dimensions": result["original_dimensions"],
@@ -263,7 +273,7 @@ class ReductionTool(RegisteredTool):
                 "data_split": self.registry.data["split"],
                 "time_boundaries": {"T1": self.registry.data["input"]["T1"],
                                     "T2": self.registry.data["input"]["T2"]},
-                "limitations": [self.registry.data["limitations"][4]],
+                "limitations": [self.registry.data["limitations"][4], self.registry.data['limitations'][2]],
             }
             return ToolResult(True, data=json.dumps(payload, ensure_ascii=False))
         except (KeyError, TypeError, ValueError, FileNotFoundError) as error:

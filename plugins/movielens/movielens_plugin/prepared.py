@@ -6,7 +6,9 @@ from pathlib import Path
 from threading import RLock
 
 from movielens_plugin.analysis.data import digest
+from movielens_plugin.analysis.data import PROFILE_VERSION
 from movielens_plugin.graph.store import GraphRegistry
+from movielens_plugin.graph.store import GRAPH_SCHEMA
 
 
 class PreparedArtifacts:
@@ -39,13 +41,15 @@ class PreparedArtifacts:
                        for table, expected in governance['report']['source_sha256'].items()):
                     return {}
                 training = json.loads((self.movie_lens.analysis_output / manifest['training_id'] / 'registry.json').read_text(encoding='utf-8'))
-                if training.get('status') != 'completed':
+                if training.get('status') != 'completed' or training['profiles'].get('version') != PROFILE_VERSION:
                     return {}
                 expected = {name: governance['report'][name] for name in ('data_version', 'T1', 'T2')}
                 if any(training['input'].get(name) != value for name, value in expected.items()):
                     return {}
                 expected['analysis_version'] = training['analysis_version']
-                self.registry(manifest['graph_id'], expected)
+                registry = self.registry(manifest['graph_id'], expected)
+                if registry.report.get('schema') != GRAPH_SCHEMA:
+                    return {}
                 self._manifest, self._key = manifest, key
                 return manifest
             except (ValueError, KeyError, FileNotFoundError):
@@ -64,16 +68,36 @@ class PreparedArtifacts:
             return self._registry
 
     def seed(self, state):
-        if any(state.get(name) for name in ('governance_id', 'training_id', 'graph_id')):
-            return
         manifest = self.manifest()
         if not manifest:
-            return
+            return False
+        if any(state.get(name) for name in ('governance_id', 'training_id', 'graph_id')):
+            try:
+                training_id = state.get('training_id')
+                if not isinstance(training_id, str) or not re.fullmatch('[0-9a-f]{32}', training_id):
+                    return False
+                training = json.loads((self.movie_lens.analysis_output / training_id / 'registry.json').read_text(encoding='utf-8'))
+                if training['profiles'].get('version') == PROFILE_VERSION:
+                    return False
+                job = self.movie_lens.governance_service.get(manifest['governance_id'])
+                if any(training['input'].get(key) != job['report'][key] for key in ('data_version', 'cleaned_sha256', 'T1', 'T2')):
+                    return False
+                current_governance = state.get('governance_id')
+                if current_governance:
+                    current = self.movie_lens.governance_service.get(current_governance)
+                    if not current or current['report']['data_version'] != job['report']['data_version']:
+                        return False
+            except (KeyError, ValueError, FileNotFoundError):
+                return False
+            state.pop('graph_query_id', None)
         for name in ('governance', 'training', 'graph'):
             identifier = manifest[name + '_id']
             state[name + '_id'] = identifier
-            state.setdefault(name + '_ids', []).append(identifier)
+            identifiers = state.setdefault(name + '_ids', [])
+            if identifier not in identifiers:
+                identifiers.append(identifier)
         state['analysis_governance_id'] = manifest['governance_id']
+        return True
 
     def defaults(self, task, session=None):
         state = dict(session.data.get('workflows', {})) if session else {}
@@ -83,7 +107,7 @@ class PreparedArtifacts:
         prompts = {
             'governance': '清洗 MovieLens 数据，比较清洗前后的五维质量评分，说明异常处置和时间边界。',
             'training': '使用清洗后的数据训练并对照分类、聚类与降维的六种算法。',
-            'analysis': f'对用户 {user_id} 和电影 {movie_id} 做分类预测，对照两种分类算法的高分概率。',
+            'analysis': f'对全部清洗用户和电影 {movie_id} 做分类预测，对照两种分类算法的高分概率。',
             'graph-build': '使用前两轮的清洗和模型产物构建知识图谱，并校验版本和训练截止时间。',
             'recommendation': f'为用户 {user_id} 推荐 10 部未看过的电影，对照两种推荐算法并解释依据。',
             'community': f'发现电影社区，查看电影 {movie_id} 所在社区，对照两种算法。',
@@ -95,7 +119,7 @@ class PreparedArtifacts:
             options = {'min_history': 2, 'clusters': 3, 'dbscan_eps': 1.5,
                        'dbscan_min_samples': 2, 'target_dimensions': 2}
         elif task == 'analysis':
-            values = {'user_ids': str(user_id), 'movie_id': str(movie_id)}
+            values = {'user_ids': 'all', 'movie_id': str(movie_id)}
         elif task == 'graph-build':
             options = {name: state.get(key, '') for name, key in
                        (('iteration1_id', 'governance_id'), ('iteration2_id', 'training_id'))}
@@ -109,8 +133,8 @@ class PreparedArtifacts:
             defaults['examples'] = [
                 {'label': '分类预测', 'prompt': prompts[task], 'values': values, 'options': {}},
                 {'label': '用户聚类', 'prompt': '对照两种用户聚类算法，解释这些用户的群体与噪声标记。',
-                 'values': {'user_ids': str(user_id), 'movie_id': ''}, 'options': {}},
+                 'values': {'user_ids': 'all', 'movie_id': ''}, 'options': {}},
                 {'label': '降维对照', 'prompt': '对照 PCA 和 Truncated SVD 的降维坐标、保留方差与聚类变化。',
-                 'values': {'user_ids': str(user_id), 'movie_id': ''}, 'options': {'target_dimensions': 2}},
+                 'values': {'user_ids': 'all', 'movie_id': ''}, 'options': {}},
             ]
         return defaults

@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import uuid
+from array import array
+from functools import cached_property
 from pathlib import Path
 
 from agent.session import _write_json
@@ -11,7 +13,7 @@ from movielens_plugin.analysis.data import IterationOneDataset, digest
 from movielens_plugin.analysis.tools import AnalysisRegistry
 
 
-GRAPH_SCHEMA = "ml1m-knowledge-graph-v1"
+GRAPH_SCHEMA = "ml1m-knowledge-graph-v2-all-entities"
 
 
 def version_of(value):
@@ -54,8 +56,8 @@ class GraphBuilder:
         training = dataset.splits["train"]
         active_users = {row.user_id for row in training}
         active_movies = {row.movie_id for row in training}
-        if not profile_ids <= active_users:
-            raise ValueError("迭代二画像含有训练期之外的用户")
+        if profile_ids != set(dataset.users):
+            raise ValueError("迭代二画像未覆盖全部清洗用户，请重新训练全用户模型")
         input_data = {key: expected[key] for key in
                       ("data_version", "rule_version", "score_version", "cleaned_sha256", "T1", "T2")}
         input_data.update(analysis_version=analysis.data["analysis_version"],
@@ -75,17 +77,18 @@ class GraphBuilder:
                               "derived": derived, **provenance})
 
         notify("构建用户、电影、类型及训练期评分关系")
-        for user_id in sorted(active_users):
-            properties = {"user_id": user_id, **dataset.users[user_id]}
+        for user_id in sorted(dataset.users):
+            properties = {"user_id": user_id, **dataset.users[user_id], 'training_active': user_id in active_users}
             if user_id in profile_ids:
                 properties["analysis"] = {"profile": analysis.profiles["details"][str(user_id)],
                                           "analysis_version": analysis.data["analysis_version"],
                                           "source": "iteration2/profiles.json", "derived": True}
             entity(f"user:{user_id}", "user", properties, "cleaned/users.dat")
         genres = set()
-        for movie_id in sorted(active_movies):
+        for movie_id in sorted(dataset.movies):
             movie = dataset.movies[movie_id]
-            entity(f"movie:{movie_id}", "movie", {"movie_id": movie_id, **movie}, "cleaned/movies.dat")
+            entity(f"movie:{movie_id}", "movie", {"movie_id": movie_id, **movie,
+                   'training_active': movie_id in active_movies}, "cleaned/movies.dat")
             for genre in movie["genres"]:
                 genres.add(genre)
                 relation(f"genre:{movie_id}:{genre}", f"movie:{movie_id}", f"genre:{genre}",
@@ -136,13 +139,15 @@ class GraphBuilder:
         write_json(run_dir / "evaluation.json", holdout)
         report = {"status": "completed", "task_id": task_id, "graph_version": graph_version,
                   "schema": GRAPH_SCHEMA, "input": input_data, "validation": validation,
-                  "counts": {"users": len(active_users), "movies": len(active_movies), "genres": len(genres),
+                  "counts": {"users": len(dataset.users), "movies": len(dataset.movies), "genres": len(genres),
                              "entities": len(entities), "relations": len(relations), "ratings": len(training)},
-                  "coverage": {"users": {"included": len(active_users), "available": len(dataset.users)},
-                               "movies": {"included": len(active_movies), "available": len(dataset.movies)},
+                  "coverage": {"users": {"included": len(dataset.users), "available": len(dataset.users),
+                                         'training_active': len(active_users)},
+                               "movies": {"included": len(dataset.movies), "available": len(dataset.movies),
+                                          'training_active': len(active_movies)},
                                "profile_users": len(profile_ids)},
                   "files": {"graph.json": digest(graph_path), "evaluation.json": digest(run_dir / "evaluation.json")},
-                  "limitations": ["自报人口属性未经真实性核验。", "仅训练期活跃实体进入图谱，冷启动实体不可查询。",
+                  "limitations": ["自报人口属性未经真实性核验。", "包含全部清洗用户和电影；无训练评分的实体保留，明确标记为冷启动。",
                                   "验证和测试评分独立存储，仅用于评价，不参与图谱关系或投影。",
                                   "电影类型与用户属性为静态快照，缺少历史变更时间，按训练期可用快照假设使用。"]}
         write_json(run_dir / "registry.json", report)
@@ -153,6 +158,19 @@ class GraphBuilder:
 
 
 class GraphRegistry:
+    @cached_property
+    def entity_positions(self):
+        return {item['id']: index for index, item in enumerate(self.graph['entities'])}
+
+    @cached_property
+    def incident_relations(self):
+        indices = {identifier: array('I') for identifier in self.entities}
+        for index, relation in enumerate(self.graph['relations']):
+            indices[relation['source_id']].append(index)
+            if relation['target_id'] != relation['source_id']:
+                indices[relation['target_id']].append(index)
+        return indices
+
     def __init__(self, directory, expected=None):
         root = Path(directory).resolve()
         if not (root / "registry.json").is_file():

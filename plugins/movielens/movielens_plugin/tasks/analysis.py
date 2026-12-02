@@ -85,7 +85,7 @@ class AnalysisTasks:
         self.register_task(workflows, 'analysis', WorkflowTask(
             '查询分析结果', '迭代二 · 分类、聚类与降维', '描述分类、聚类或降维问题。',
             self.analysis, self.followup_analysis, '分析结果',
-            fields=(TaskField('user_ids', '用户 ID', '用户 ID，多个用逗号分隔', 'integer-list'),
+            fields=(TaskField('user_ids', '用户 ID', 'all 表示全部用户；多个 ID 用逗号分隔', 'integer-list'),
                     TaskField('movie_id', '电影 ID', '电影 ID（分类需要）', 'integer')),
             advanced=True,
             artifacts=(('analysis-report', self.analysis_report), ('analysis-json', self.analysis_json),

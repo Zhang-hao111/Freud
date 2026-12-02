@@ -32,7 +32,9 @@ export function workflowPayload(task: WorkflowTask | undefined, values: Record<s
     const value = values[field.name]?.trim()
     if (!value) continue
     let parsed: string | number | number[] = value
-    if (field.kind !== 'text') {
+    if (field.name === 'user_ids' && ['all', '全部', '全部用户'].includes(value.toLowerCase())) {
+      parsed = 'all'
+    } else if (field.kind !== 'text') {
       const parts = field.kind === 'integer-list' ? value.split(/[,，]/) : [value]
       const numbers = parts.map(part => Number(part.trim()))
       if (numbers.some(number => !Number.isSafeInteger(number) || number < 1)) {
